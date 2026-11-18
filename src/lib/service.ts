@@ -80,14 +80,19 @@ async function doRefresh(force: boolean): Promise<Snapshot> {
   const active: ActiveEntry[] = [];
   const errors: Snapshot['errors'] = {};
   let needsSignIn = false;
+  let azureNeedsConnect = false;
   results.forEach((r, i) => {
     const kind = sources[i][0];
     if (r.status === 'fulfilled') {
       items.push(...r.value.items);
       active.push(...r.value.active);
     } else {
+      if (r.reason instanceof InteractionRequiredError) {
+        if (kind === 'azure') azureNeedsConnect = true;
+        else needsSignIn = true;
+        return;
+      }
       errors[kind] = errorText(r.reason);
-      if (r.reason instanceof InteractionRequiredError && kind !== 'azure') needsSignIn = true;
     }
   });
 
@@ -114,7 +119,14 @@ async function doRefresh(force: boolean): Promise<Snapshot> {
     }
   }
 
-  const snapshot: Snapshot = { items: sortItems(items), active, errors, needsSignIn, loadedAt: new Date().toISOString() };
+  const snapshot: Snapshot = {
+    items: sortItems(items),
+    active,
+    errors,
+    needsSignIn,
+    azureNeedsConnect,
+    loadedAt: new Date().toISOString(),
+  };
   await browser.storage.local.set({ snapshot });
   await notifyApprovals(previous, snapshot);
   await scheduleAlarms(snapshot);

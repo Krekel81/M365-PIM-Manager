@@ -72,6 +72,8 @@ export interface Snapshot {
   errors: Partial<Record<ItemKind, string>>;
   /** True when a refresh failed because the user has to sign in again. */
   needsSignIn: boolean;
+  /** True when Azure roles are enabled but the user has not signed in to Azure Resource Manager yet. */
+  azureNeedsConnect?: boolean;
   loadedAt: string;
 }
 

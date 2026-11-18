@@ -69,6 +69,8 @@ interface TokenResponse {
   refresh_token?: string;
   id_token?: string;
   expires_in: number;
+  /** "1" when the client belongs to Microsoft's family of clients that can share refresh tokens. */
+  foci?: string;
 }
 
 interface CachedToken {
@@ -155,11 +157,21 @@ function accountFromClaims(c: JwtClaims): Account {
   };
 }
 
-async function storeResponse(resource: Resource, key: string, r: TokenResponse): Promise<string> {
+const FOCI_KEY = 'fociClients';
+
+async function fociClients(): Promise<string[]> {
+  return ((await browser.storage.local.get(FOCI_KEY))[FOCI_KEY] as string[] | undefined) ?? [];
+}
+
+async function storeResponse(resource: Resource, key: string, r: TokenResponse, clientId: string): Promise<string> {
   if (r.refresh_token) {
     await vaultSet(`rt:${resource}`, r.refresh_token);
-    // The two Microsoft clients are in the same token family, so the newest refresh token works for both.
-    await vaultSet('rt:family', r.refresh_token);
+    // Only clients that Entra marks as family members can redeem each other's refresh tokens.
+    if (r.foci === '1') {
+      await vaultSet('rt:family', r.refresh_token);
+      const known = await fociClients();
+      if (!known.includes(clientId)) await browser.storage.local.set({ [FOCI_KEY]: [...known, clientId] });
+    }
   }
   const claims = decodeJwt(r.id_token ?? r.access_token);
   if (resource === 'graph' && claims.oid) {
@@ -176,7 +188,8 @@ async function storeResponse(resource: Resource, key: string, r: TokenResponse):
 async function refresh(resource: Resource, s: Settings, claims?: string): Promise<TokenResponse> {
   const { clientId, scopes } = clientFor(resource, s);
   const tenant = await tenantFor(s);
-  const candidates = [await vaultGet(`rt:${resource}`), await vaultGet('rt:family')].filter(
+  const family = (await fociClients()).includes(clientId) ? await vaultGet('rt:family') : null;
+  const candidates = [await vaultGet(`rt:${resource}`), family].filter(
     (t, i, a): t is string => !!t && a.indexOf(t) === i,
   );
   if (candidates.length === 0) throw new InteractionRequiredError();
@@ -253,13 +266,13 @@ async function acquire(resource: Resource, key: string, opts: TokenOptions): Pro
   }
   const s = await loadSettings();
   try {
-    return await storeResponse(resource, key, await refresh(resource, s, opts.claims));
+    return await storeResponse(resource, key, await refresh(resource, s, opts.claims), clientFor(resource, s).clientId);
   } catch (e) {
     const needsUser = e instanceof InteractionRequiredError || (e instanceof TokenError && e.needsInteraction);
     if (!needsUser) throw e;
     if (opts.interactive === false) throw new InteractionRequiredError(e instanceof Error ? e.message : undefined);
   }
-  return storeResponse(resource, key, await interactive(resource, s, opts.claims));
+  return storeResponse(resource, key, await interactive(resource, s, opts.claims), clientFor(resource, s).clientId);
 }
 
 /** Interactive sign-in with account selection. Clears data of a previous account. */
@@ -269,14 +282,14 @@ export async function signIn(): Promise<Account> {
   const r = await interactive('graph', s, undefined, 'select_account');
   const after = accountFromClaims(decodeJwt(r.id_token ?? r.access_token));
   if (before && before.oid !== after.oid) await signOut();
-  await storeResponse('graph', cacheKey('graph'), r);
+  await storeResponse('graph', cacheKey('graph'), r, s.graphClientId);
   return (await getAccount()) ?? after;
 }
 
 export async function signOut(): Promise<void> {
   await vaultClear();
   await browser.storage.session.remove(SESSION_CACHE_KEY);
-  await browser.storage.local.remove([ACCOUNT_KEY, 'snapshot', 'requirements', 'lastInputs', 'job']);
+  await browser.storage.local.remove([ACCOUNT_KEY, FOCI_KEY, 'snapshot', 'requirements', 'lastInputs', 'job']);
 }
 
 /** Claims of the cached token, used to check whether a step-up is still needed. */

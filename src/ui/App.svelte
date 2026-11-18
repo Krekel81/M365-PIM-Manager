@@ -120,6 +120,16 @@
         Your session expired. <button class="link" onclick={signIn}>Sign in again</button>
       </div>
     {/if}
+    {#if app.snapshot?.azureNeedsConnect && app.sync.settings.azureEnabled}
+      <div class="notice info">
+        Azure resource roles need a one-time sign-in.
+        <button class="link" disabled={app.busy} onclick={() => app.call({ type: 'connectAzure' }, { success: 'Azure connected.' })}
+          >Connect Azure</button
+        >
+        or
+        <button class="link" onclick={() => app.save('settings', { ...app.sync.settings, azureEnabled: false })}>hide Azure</button>
+      </div>
+    {/if}
     {#each errors as [kind, message] (kind)}
       <div class="notice error">
         <strong>{kind === 'entra' ? 'Entra roles' : kind === 'group' ? 'Groups' : 'Azure roles'}:</strong>

@@ -437,6 +437,12 @@ label.inline {
   font-size: 12px;
 }
 
+.notice.info {
+  background: var(--bg-soft);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
 .notice.error {
   background: var(--danger-bg);
   color: var(--danger);
