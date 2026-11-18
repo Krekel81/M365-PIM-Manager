@@ -51,7 +51,7 @@
         <button type="button" onclick={diagnose}>Test token refresh</button>
       </div>
       {#if diagnosis}
-        <p class="muted small">Graph: {diagnosis.graph}<br />Azure: {diagnosis.arm}</p>
+        <p class="muted small">{diagnosis.graph}</p>
       {/if}
     {:else}
       <button type="button" class="primary" onclick={() => app.call({ type: 'signIn' }, { success: 'Signed in.' })}>Sign in with Microsoft</button>
@@ -106,7 +106,6 @@
       <input type="number" min="0" max="120" bind:value={form.notifyBeforeMinutes} />
       <small class="muted">Shows a notification with a Renew button. 0 turns it off.</small>
     </label>
-    <label class="inline"><input type="checkbox" bind:checked={form.azureEnabled} /> Load Azure resource roles</label>
     <div class="row">
       <button type="button" onclick={() => browser.tabs.create({ url: shortcutsUrl() })}>Keyboard shortcuts</button>
       <button type="button" onclick={() => app.save('order', []).then(() => app.flash('Order reset to privilege ranking.'))}
@@ -119,13 +118,11 @@
     <button type="button" class="link" onclick={() => (advanced = !advanced)}>{advanced ? 'Hide' : 'Show'} advanced</button>
     {#if advanced}
       <p class="muted small">
-        Change these only to use your own app registration. It must be a public client with the redirect URIs below and the
+        Change these only to use your own app registration. It must be a public client with the redirect URI below and the
         same delegated permissions.
       </p>
-      <label>Graph client id <input type="text" bind:value={form.graphClientId} /></label>
-      <label>Graph redirect URI <input type="text" bind:value={form.graphRedirectUri} /></label>
-      <label>Azure client id <input type="text" bind:value={form.armClientId} /></label>
-      <label>Azure redirect URI <input type="text" bind:value={form.armRedirectUri} /></label>
+      <label>Client id <input type="text" bind:value={form.graphClientId} /></label>
+      <label>Redirect URI <input type="text" bind:value={form.graphRedirectUri} /></label>
       <button
         type="button"
         onclick={() =>
@@ -133,9 +130,7 @@
             ...form,
             graphClientId: DEFAULT_SETTINGS.graphClientId,
             graphRedirectUri: DEFAULT_SETTINGS.graphRedirectUri,
-            armClientId: DEFAULT_SETTINGS.armClientId,
-            armRedirectUri: DEFAULT_SETTINGS.armRedirectUri,
-          })}>Restore Microsoft clients</button
+          })}>Restore Microsoft client</button
       >
     {/if}
   </section>

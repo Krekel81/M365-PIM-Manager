@@ -10,7 +10,7 @@ export interface TemplateContext {
   now?: Date;
 }
 
-const KIND_LABEL = { entra: 'Entra role', group: 'Group', azure: 'Azure role' } as const;
+const KIND_LABEL = { entra: 'Entra role', group: 'Group' } as const;
 
 function pad(n: number): string {
   return String(n).padStart(2, '0');

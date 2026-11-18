@@ -6,7 +6,6 @@ export type Request =
   | { type: 'signIn' }
   | { type: 'signOut' }
   | { type: 'refresh'; force?: boolean }
-  | { type: 'connectAzure' }
   | { type: 'activate'; inputs: ActivationInput[]; label: string }
   | { type: 'quickActivate'; keys: string[]; label: string }
   | { type: 'deactivate'; key: string }
@@ -19,7 +18,6 @@ export interface Responses {
   signIn: Account;
   signOut: void;
   refresh: Snapshot;
-  connectAzure: void;
   activate: ActivationResult[];
   quickActivate: ActivationResult[];
   deactivate: void;
@@ -31,7 +29,6 @@ export interface Responses {
 
 export interface Diagnosis {
   graph: string;
-  arm: string;
 }
 
 type Envelope<T> = { ok: true; value: T } | { ok: false; error: string };

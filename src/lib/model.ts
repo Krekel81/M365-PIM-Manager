@@ -1,5 +1,5 @@
 /** Kind of PIM assignment the extension can activate. */
-export type ItemKind = 'entra' | 'group' | 'azure';
+export type ItemKind = 'entra' | 'group';
 
 /** Requirements read from (or learned about) the PIM policy of one eligible item. */
 export interface Requirements {
@@ -35,12 +35,10 @@ export interface EligibleItem {
   /** Extra line: scope for roles, "Member"/"Owner" for groups. */
   detail: string;
   roleDefinitionId: string;
-  /** Entra: directoryScopeId. Azure: ARM scope. Group: group id. */
+  /** Entra: directoryScopeId. Group: group id. */
   scope: string;
   /** Groups only. */
   accessId?: 'member' | 'owner';
-  /** Azure only: id of the eligibility schedule to link. */
-  eligibilityScheduleId?: string;
   /** Eligibility end, null when permanent. */
   eligibleUntil: string | null;
   /** Higher means more privileged. */
@@ -72,8 +70,6 @@ export interface Snapshot {
   errors: Partial<Record<ItemKind, string>>;
   /** True when a refresh failed because the user has to sign in again. */
   needsSignIn: boolean;
-  /** True when Azure roles are enabled but the user has not signed in to Azure Resource Manager yet. */
-  azureNeedsConnect?: boolean;
   loadedAt: string;
 }
 

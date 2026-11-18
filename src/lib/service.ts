@@ -4,7 +4,6 @@
  * window takes focus.
  */
 import { browser } from 'wxt/browser';
-import { activateArm, cancelArmRequest, deactivateArm, loadAzure, loadAzurePolicies } from './api/arm';
 import {
   activateGraph,
   cancelGraphRequest,
@@ -68,40 +67,34 @@ export function refresh(force = false): Promise<Snapshot> {
 }
 
 async function doRefresh(force: boolean): Promise<Snapshot> {
-  const { settings } = await loadSyncState();
   const sources: [ItemKind, () => Promise<{ items: EligibleItem[]; active: ActiveEntry[] }>][] = [
     ['entra', loadEntra],
     ['group', loadGroups],
   ];
-  if (settings.azureEnabled) sources.push(['azure', loadAzure]);
 
   const results = await Promise.allSettled(sources.map(([, load]) => load()));
   const items: EligibleItem[] = [];
   const active: ActiveEntry[] = [];
   const errors: Snapshot['errors'] = {};
   let needsSignIn = false;
-  let azureNeedsConnect = false;
   results.forEach((r, i) => {
     const kind = sources[i][0];
     if (r.status === 'fulfilled') {
       items.push(...r.value.items);
       active.push(...r.value.active);
+    } else if (r.reason instanceof InteractionRequiredError) {
+      needsSignIn = true;
     } else {
-      if (r.reason instanceof InteractionRequiredError) {
-        if (kind === 'azure') azureNeedsConnect = true;
-        else needsSignIn = true;
-        return;
-      }
       errors[kind] = errorText(r.reason);
     }
   });
 
   const cache = await getRequirementCache();
   if (force || Date.now() - cache.at > POLICY_TTL_MS) {
-    const policies = await Promise.allSettled([loadEntraPolicies(), loadGroupPolicies(items), loadAzurePolicies(items)]);
-    const [entra, groups, azure] = policies.map((p) => (p.status === 'fulfilled' ? p.value : new Map<string, Requirements>()));
+    const policies = await Promise.allSettled([loadEntraPolicies(), loadGroupPolicies(items)]);
+    const [entra, groups] = policies.map((p) => (p.status === 'fulfilled' ? p.value : new Map<string, Requirements>()));
     for (const item of items) {
-      const fromPolicy = item.kind === 'entra' ? entra.get(item.roleDefinitionId.toLowerCase()) : (item.kind === 'group' ? groups : azure).get(item.key);
+      const fromPolicy = item.kind === 'entra' ? entra.get(item.roleDefinitionId.toLowerCase()) : groups.get(item.key);
       if (fromPolicy) cache.map[item.key] = fromPolicy;
     }
     cache.at = Date.now();
@@ -124,7 +117,6 @@ async function doRefresh(force: boolean): Promise<Snapshot> {
     active,
     errors,
     needsSignIn,
-    azureNeedsConnect,
     loadedAt: new Date().toISOString(),
   };
   await browser.storage.local.set({ snapshot });
@@ -208,24 +200,19 @@ export async function buildInputs(keys: string[], opts: InputOptions = {}): Prom
   return out;
 }
 
-function resourceOf(item: EligibleItem) {
-  return item.kind === 'azure' ? 'arm' : 'graph';
-}
-
 /** Picks the claims to ask for up front, so a known step-up does not cost a failed request first. */
 async function initialClaims(item: EligibleItem): Promise<string | undefined> {
   const req = item.requirements;
   if (req.authContext) return authContextClaims(req.authContext);
   if (req.mfa) {
-    const claims = await cachedClaims(resourceOf(item));
+    const claims = await cachedClaims();
     if (!claims || !hasMfa(claims)) return mfaClaims();
   }
   return undefined;
 }
 
 function submit(r: ActivateRequest, claims: string | undefined): Promise<RequestOutcome> {
-  const opts = { claims, interactive: true };
-  return r.item.kind === 'azure' ? activateArm(r, opts) : activateGraph(r, opts);
+  return activateGraph(r, { claims, interactive: true });
 }
 
 async function activateOne(item: EligibleItem, input: ActivationInput, principalId: string): Promise<ActivationResult> {
@@ -325,7 +312,7 @@ async function runActivation(inputs: ActivationInput[], label: string): Promise<
     const account = await getAccount();
     if (!account) throw new InteractionRequiredError('Sign in first.');
     // Make sure the base Graph token exists before asking for step-ups.
-    await getToken('graph');
+    await getToken();
     const snapshot = (await getSnapshot()) ?? (await refresh());
     const byKey = new Map(snapshot.items.map((i) => [i.key, i]));
     const ordered = [...inputs].sort((a, b) => claimOrder(byKey.get(a.key)) - claimOrder(byKey.get(b.key)));
@@ -388,8 +375,7 @@ async function itemAndAccount(key: string) {
 export async function deactivate(key: string): Promise<void> {
   const { item, account } = await itemAndAccount(key);
   try {
-    if (item.kind === 'azure') await deactivateArm(account.oid, item);
-    else await deactivateGraph(account.oid, item);
+    await deactivateGraph(account.oid, item);
   } catch (e) {
     if (e instanceof ApiError && classifyActivationError(e.code, e.message).kind === 'tooSoon') {
       throw new Error('PIM only allows deactivation 5 minutes after activation. Try again shortly.');
@@ -404,8 +390,7 @@ export async function cancelRequest(key: string): Promise<void> {
   const { item, snapshot } = await itemAndAccount(key);
   const pending = snapshot.active.find((a) => a.key === key && a.state === 'pending' && a.requestId);
   if (!pending?.requestId) throw new Error('No pending request found.');
-  if (item.kind === 'azure') await cancelArmRequest(pending.requestId);
-  else await cancelGraphRequest(item, pending.requestId);
+  await cancelGraphRequest(item, pending.requestId);
   await refresh().catch(() => undefined);
 }
 
@@ -441,9 +426,4 @@ export async function runPresetSlot(slot: number): Promise<void> {
     return;
   }
   await runPreset(preset.id);
-}
-
-export async function connectAzure(): Promise<void> {
-  await getToken('arm', { interactive: true });
-  await refresh(true);
 }

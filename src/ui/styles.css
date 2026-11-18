@@ -15,7 +15,6 @@
   --danger-bg: #fde7eb;
   --entra: #1f6fd6;
   --group: #7a3fc2;
-  --azure: #0b8a8a;
   color-scheme: light dark;
 }
 
@@ -37,7 +36,6 @@
     --danger-bg: #3d1a22;
     --entra: #6fa8f5;
     --group: #b48cf0;
-    --azure: #4fc7c7;
   }
 }
 
@@ -388,10 +386,6 @@ label.inline {
   color: var(--group);
 }
 
-.kind.azure {
-  color: var(--azure);
-}
-
 .reqs {
   display: inline-flex;
   gap: 3px;
@@ -435,12 +429,6 @@ label.inline {
   background: var(--warn-bg);
   color: var(--warn);
   font-size: 12px;
-}
-
-.notice.info {
-  background: var(--bg-soft);
-  color: var(--text);
-  border: 1px solid var(--border);
 }
 
 .notice.error {

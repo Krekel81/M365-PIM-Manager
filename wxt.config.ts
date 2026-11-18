@@ -5,8 +5,7 @@ export default defineConfig({
   modules: ['@wxt-dev/module-svelte'],
   manifest: {
     name: 'M365 PIM Manager',
-    description:
-      'Activate Microsoft Entra PIM roles, PIM for Groups and Azure resource roles from one place.',
+    description: 'Activate Microsoft Entra PIM roles and PIM for Groups from one place.',
     permissions: [
       'storage',
       'alarms',
@@ -18,7 +17,6 @@ export default defineConfig({
     host_permissions: [
       'https://login.microsoftonline.com/*',
       'https://graph.microsoft.com/*',
-      'https://management.azure.com/*',
     ],
     action: {
       default_title: 'M365 PIM Manager',

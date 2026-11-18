@@ -1,9 +1,6 @@
 import { DEFAULT_REQUIREMENTS, type Requirements } from '../model';
 
-/**
- * A PIM policy rule. Graph and Azure Resource Manager use the same rule ids and field names,
- * so one parser covers both.
- */
+/** A PIM policy rule as returned by Microsoft Graph for Entra roles and PIM for Groups. */
 export interface PolicyRule {
   id?: string;
   enabledRules?: string[];

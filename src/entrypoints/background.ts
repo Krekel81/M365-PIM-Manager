@@ -6,7 +6,6 @@ import {
   activateMany,
   buildInputs,
   cancelRequest,
-  connectAzure,
   deactivate,
   notify,
   refresh,
@@ -16,15 +15,12 @@ import {
 } from '@/lib/service';
 
 async function diagnose(): Promise<Diagnosis> {
-  const check = async (resource: 'graph' | 'arm') => {
-    try {
-      await getToken(resource, { interactive: false, forceRefresh: true });
-      return 'Token refresh works.';
-    } catch (e) {
-      return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
-    }
-  };
-  return { graph: await check('graph'), arm: await check('arm') };
+  try {
+    await getToken({ interactive: false, forceRefresh: true });
+    return { graph: 'Token refresh works.' };
+  } catch (e) {
+    return { graph: e instanceof Error ? `${e.name}: ${e.message}` : String(e) };
+  }
 }
 
 function handle(request: Request): Promise<unknown> {
@@ -38,8 +34,6 @@ function handle(request: Request): Promise<unknown> {
       return signOut();
     case 'refresh':
       return refresh(request.force);
-    case 'connectAzure':
-      return connectAzure();
     case 'activate':
       return activateMany(request.inputs, request.label);
     case 'quickActivate':

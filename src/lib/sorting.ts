@@ -31,37 +31,12 @@ export const ENTRA_ROLE_RANKS: Record<string, number> = {
   '4a5d8f65-41da-4de4-8968-e035b65339cf': 70, // Reports Reader
 };
 
-/** Built-in Azure role definition ids. */
-export const AZURE_ROLE_RANKS: Record<string, number> = {
-  '8e3af657-a8ff-443c-a75c-2fe8c4bcb635': 92, // Owner
-  '18d7d88d-d35e-4fb5-a5c3-7773c20a72d9': 91, // User Access Administrator
-  'f58310d9-a9f6-439a-9e8d-f62e7b41a168': 90, // Role Based Access Control Administrator
-  'b24988ac-6180-42a0-ab88-20f7382dd24c': 80, // Contributor
-  'acdd72a7-3385-48ef-bd42-f606fba81ae7': 20, // Reader
-};
-
 export function rankEntraRole(templateId: string, name: string, isPrivileged: boolean): number {
   const known = ENTRA_ROLE_RANKS[templateId.toLowerCase()];
   if (known !== undefined) return known;
   if (isPrivileged) return 60;
   if (/reader/i.test(name)) return 20;
   return 30;
-}
-
-/** Breadth bonus for an Azure scope: management group > subscription > resource group > resource. */
-export function scopeBreadth(scope: string): number {
-  const s = scope.toLowerCase();
-  if (s === '/' || s.includes('/providers/microsoft.management/managementgroups/')) return 0.4;
-  const parts = s.split('/').filter(Boolean);
-  if (parts.length <= 2) return 0.3; // subscriptions/{id}
-  if (parts.length <= 4) return 0.2; // .../resourceGroups/{name}
-  return 0.1;
-}
-
-export function rankAzureRole(roleDefinitionId: string, name: string, scope: string): number {
-  const guid = roleDefinitionId.split('/').pop()!.toLowerCase();
-  const base = AZURE_ROLE_RANKS[guid] ?? (/reader/i.test(name) ? 20 : 50);
-  return base + scopeBreadth(scope);
 }
 
 /** A group ranks as high as the most privileged role it grants. Owner access gets a small bump. */

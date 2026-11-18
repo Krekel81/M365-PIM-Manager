@@ -34,7 +34,7 @@ describe('durations', () => {
 });
 
 describe('requirementsFromRules', () => {
-  it('reads Graph and ARM style rules', () => {
+  it('reads PIM policy rules', () => {
     const req = requirementsFromRules([
       { id: 'Enablement_EndUser_Assignment', enabledRules: ['Justification', 'Ticketing', 'MultiFactorAuthentication'] },
       { id: 'Expiration_EndUser_Assignment', maximumDuration: 'PT4H' },

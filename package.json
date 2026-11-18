@@ -1,6 +1,6 @@
 {
   "name": "m365-pim-manager",
-  "description": "Chrome and Edge extension to activate Microsoft Entra PIM roles, PIM for Groups and Azure resource roles from one place.",
+  "description": "Chrome and Edge extension to activate Microsoft Entra PIM roles and PIM for Groups from one place.",
   "private": true,
   "version": "0.1.0",
   "type": "module",

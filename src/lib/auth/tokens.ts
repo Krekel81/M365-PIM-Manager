@@ -6,11 +6,10 @@ import { decodeJwt, type JwtClaims } from './jwt';
 import { installOriginRule, isOriginError } from './origin-rule';
 import { vaultClear, vaultGet, vaultSet } from './vault';
 
-export type Resource = 'graph' | 'arm';
-
-const BASE_SCOPES = ['openid', 'profile', 'offline_access'];
-
-export const GRAPH_SCOPES = [
+const SCOPES = [
+  'openid',
+  'profile',
+  'offline_access',
   'User.Read',
   'RoleManagement.Read.Directory',
   'RoleEligibilitySchedule.Read.Directory',
@@ -20,8 +19,6 @@ export const GRAPH_SCOPES = [
   'PrivilegedAssignmentSchedule.ReadWrite.AzureADGroup',
   'RoleManagementPolicy.Read.AzureADGroup',
 ];
-
-export const ARM_SCOPES = ['https://management.azure.com/user_impersonation'];
 
 /** Claims request that asks Entra for a token carrying an authentication context. */
 export function authContextClaims(value: string): string {
@@ -69,8 +66,6 @@ interface TokenResponse {
   refresh_token?: string;
   id_token?: string;
   expires_in: number;
-  /** "1" when the client belongs to Microsoft's family of clients that can share refresh tokens. */
-  foci?: string;
 }
 
 interface CachedToken {
@@ -80,19 +75,14 @@ interface CachedToken {
 
 const ACCOUNT_KEY = 'account';
 const SESSION_CACHE_KEY = 'tokens';
+const REFRESH_TOKEN = 'rt:graph';
 const EXPIRY_MARGIN_MS = 3 * 60 * 1000;
 
 const inflight = new Map<string, Promise<string>>();
 let originMode: 'extension-only' | 'no-tab' | null = null;
 
-function cacheKey(resource: Resource, claims?: string): string {
-  return `${resource}|${claims ?? ''}`;
-}
-
-function clientFor(resource: Resource, s: Settings) {
-  return resource === 'graph'
-    ? { clientId: s.graphClientId, redirectUri: s.graphRedirectUri, scopes: [...BASE_SCOPES, ...GRAPH_SCOPES] }
-    : { clientId: s.armClientId, redirectUri: s.armRedirectUri, scopes: [...BASE_SCOPES, ...ARM_SCOPES] };
+function cacheKey(claims?: string): string {
+  return `graph|${claims ?? ''}`;
 }
 
 export async function getAccount(): Promise<Account | null> {
@@ -157,24 +147,10 @@ function accountFromClaims(c: JwtClaims): Account {
   };
 }
 
-const FOCI_KEY = 'fociClients';
-
-async function fociClients(): Promise<string[]> {
-  return ((await browser.storage.local.get(FOCI_KEY))[FOCI_KEY] as string[] | undefined) ?? [];
-}
-
-async function storeResponse(resource: Resource, key: string, r: TokenResponse, clientId: string): Promise<string> {
-  if (r.refresh_token) {
-    await vaultSet(`rt:${resource}`, r.refresh_token);
-    // Only clients that Entra marks as family members can redeem each other's refresh tokens.
-    if (r.foci === '1') {
-      await vaultSet('rt:family', r.refresh_token);
-      const known = await fociClients();
-      if (!known.includes(clientId)) await browser.storage.local.set({ [FOCI_KEY]: [...known, clientId] });
-    }
-  }
+async function storeResponse(key: string, r: TokenResponse): Promise<string> {
+  if (r.refresh_token) await vaultSet(REFRESH_TOKEN, r.refresh_token);
   const claims = decodeJwt(r.id_token ?? r.access_token);
-  if (resource === 'graph' && claims.oid) {
+  if (claims.oid) {
     const previous = await getAccount();
     const account = accountFromClaims(claims);
     if (!previous || previous.oid !== account.oid || previous.upn !== account.upn) {
@@ -185,58 +161,38 @@ async function storeResponse(resource: Resource, key: string, r: TokenResponse, 
   return r.access_token;
 }
 
-async function refresh(resource: Resource, s: Settings, claims?: string): Promise<TokenResponse> {
-  const { clientId, scopes } = clientFor(resource, s);
-  const tenant = await tenantFor(s);
-  const family = (await fociClients()).includes(clientId) ? await vaultGet('rt:family') : null;
-  const candidates = [await vaultGet(`rt:${resource}`), family].filter(
-    (t, i, a): t is string => !!t && a.indexOf(t) === i,
-  );
-  if (candidates.length === 0) throw new InteractionRequiredError();
-  let lastError: unknown;
-  for (const rt of candidates) {
-    try {
-      const body: Record<string, string> = {
-        client_id: clientId,
-        grant_type: 'refresh_token',
-        refresh_token: rt,
-        scope: scopes.join(' '),
-      };
-      if (claims) body.claims = claims;
-      return await postToken(tenant, body);
-    } catch (e) {
-      lastError = e;
-      if (!(e instanceof TokenError)) throw e;
-    }
-  }
-  throw lastError;
+async function refresh(s: Settings, claims?: string): Promise<TokenResponse> {
+  const rt = await vaultGet(REFRESH_TOKEN);
+  if (!rt) throw new InteractionRequiredError();
+  const body: Record<string, string> = {
+    client_id: s.graphClientId,
+    grant_type: 'refresh_token',
+    refresh_token: rt,
+    scope: SCOPES.join(' '),
+  };
+  if (claims) body.claims = claims;
+  return postToken(await tenantFor(s), body);
 }
 
-async function interactive(
-  resource: Resource,
-  s: Settings,
-  claims?: string,
-  prompt?: 'select_account',
-): Promise<TokenResponse> {
-  const { clientId, redirectUri, scopes } = clientFor(resource, s);
+async function interactive(s: Settings, claims?: string, prompt?: 'select_account'): Promise<TokenResponse> {
   const account = await getAccount();
   const tenant = prompt ? s.tenant : await tenantFor(s);
   const { code, verifier } = await interactiveAuthorize({
     tenant,
-    clientId,
-    redirectUri,
-    scopes,
+    clientId: s.graphClientId,
+    redirectUri: s.graphRedirectUri,
+    scopes: SCOPES,
     claims,
     loginHint: prompt ? undefined : account?.upn || undefined,
     prompt,
   });
   return postToken(tenant, {
-    client_id: clientId,
+    client_id: s.graphClientId,
     grant_type: 'authorization_code',
     code,
-    redirect_uri: redirectUri,
+    redirect_uri: s.graphRedirectUri,
     code_verifier: verifier,
-    scope: scopes.join(' '),
+    scope: SCOPES.join(' '),
   });
 }
 
@@ -249,63 +205,56 @@ export interface TokenOptions {
   forceRefresh?: boolean;
 }
 
-/** Returns an access token for Graph or Azure Resource Manager, refreshing or signing in as needed. */
-export function getToken(resource: Resource, opts: TokenOptions = {}): Promise<string> {
-  const key = cacheKey(resource, opts.claims);
+/** Returns a Microsoft Graph access token, refreshing or signing in as needed. */
+export function getToken(opts: TokenOptions = {}): Promise<string> {
+  const key = cacheKey(opts.claims);
   const existing = inflight.get(key);
   if (existing && !opts.forceRefresh) return existing;
-  const run = acquire(resource, key, opts).finally(() => inflight.delete(key));
+  const run = acquire(key, opts).finally(() => inflight.delete(key));
   inflight.set(key, run);
   return run;
 }
 
-async function acquire(resource: Resource, key: string, opts: TokenOptions): Promise<string> {
+async function acquire(key: string, opts: TokenOptions): Promise<string> {
   if (!opts.forceRefresh) {
     const cached = (await readCache())[key];
     if (cached && cached.expiresAt - EXPIRY_MARGIN_MS > Date.now()) return cached.token;
   }
   const s = await loadSettings();
   try {
-    return await storeResponse(resource, key, await refresh(resource, s, opts.claims), clientFor(resource, s).clientId);
+    return await storeResponse(key, await refresh(s, opts.claims));
   } catch (e) {
     const needsUser = e instanceof InteractionRequiredError || (e instanceof TokenError && e.needsInteraction);
     if (!needsUser) throw e;
     if (opts.interactive === false) throw new InteractionRequiredError(e instanceof Error ? e.message : undefined);
   }
-  return storeResponse(resource, key, await interactive(resource, s, opts.claims), clientFor(resource, s).clientId);
+  return storeResponse(key, await interactive(s, opts.claims));
 }
 
 /** Interactive sign-in with account selection. Clears data of a previous account. */
 export async function signIn(): Promise<Account> {
   const s = await loadSettings();
   const before = await getAccount();
-  const r = await interactive('graph', s, undefined, 'select_account');
+  const r = await interactive(s, undefined, 'select_account');
   const after = accountFromClaims(decodeJwt(r.id_token ?? r.access_token));
   if (before && before.oid !== after.oid) await signOut();
-  await storeResponse('graph', cacheKey('graph'), r, s.graphClientId);
+  await storeResponse(cacheKey(), r);
   return (await getAccount()) ?? after;
 }
 
 export async function signOut(): Promise<void> {
   await vaultClear();
   await browser.storage.session.remove(SESSION_CACHE_KEY);
-  await browser.storage.local.remove([ACCOUNT_KEY, FOCI_KEY, 'snapshot', 'requirements', 'lastInputs', 'job']);
+  await browser.storage.local.remove([ACCOUNT_KEY, 'fociClients', 'snapshot', 'requirements', 'lastInputs', 'job']);
 }
 
 /** Claims of the cached token, used to check whether a step-up is still needed. */
-export async function cachedClaims(resource: Resource, claims?: string): Promise<JwtClaims | null> {
-  const cached = (await readCache())[cacheKey(resource, claims)];
+export async function cachedClaims(claims?: string): Promise<JwtClaims | null> {
+  const cached = (await readCache())[cacheKey(claims)];
   if (!cached || cached.expiresAt < Date.now()) return null;
   try {
     return decodeJwt(cached.token);
   } catch {
     return null;
   }
-}
-
-/** Drops cached access tokens that were issued with step-up claims, for example after a failed activation. */
-export async function dropToken(resource: Resource, claims?: string): Promise<void> {
-  const all = await readCache();
-  delete all[cacheKey(resource, claims)];
-  await browser.storage.session.set({ [SESSION_CACHE_KEY]: all });
 }

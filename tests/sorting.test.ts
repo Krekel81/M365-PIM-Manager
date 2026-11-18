@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveKey, rankAzureRole, rankEntraRole, rankGroup, scopeBreadth, sortItems } from '../src/lib/sorting';
+import { moveKey, rankEntraRole, rankGroup, sortItems } from '../src/lib/sorting';
 
 describe('ranking', () => {
   it('ranks built-in Entra roles by tier', () => {
@@ -11,17 +11,6 @@ describe('ranking', () => {
     expect(rankEntraRole('custom', 'Custom privileged', true)).toBe(60);
     expect(rankEntraRole('custom', 'Some Reader', false)).toBe(20);
     expect(rankEntraRole('custom', 'Something', false)).toBe(30);
-  });
-
-  it('ranks Azure roles with scope breadth as tie breaker', () => {
-    const owner = '/subscriptions/1/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635';
-    const sub = rankAzureRole(owner, 'Owner', '/subscriptions/1');
-    const rg = rankAzureRole(owner, 'Owner', '/subscriptions/1/resourceGroups/rg');
-    const mg = rankAzureRole(owner, 'Owner', '/providers/Microsoft.Management/managementGroups/root');
-    expect(mg).toBeGreaterThan(sub);
-    expect(sub).toBeGreaterThan(rg);
-    expect(Math.floor(sub)).toBe(92);
-    expect(scopeBreadth('/subscriptions/1/resourceGroups/rg/providers/x/y/z')).toBe(0.1);
   });
 
   it('ranks groups by the highest role they grant', () => {

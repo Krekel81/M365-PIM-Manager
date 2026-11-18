@@ -1,4 +1,4 @@
-import { getToken, type Resource, type TokenOptions } from '../auth/tokens';
+import { getToken, type TokenOptions } from '../auth/tokens';
 
 export class ApiError extends Error {
   constructor(
@@ -14,27 +14,21 @@ export class ApiError extends Error {
 }
 
 export const GRAPH = 'https://graph.microsoft.com/v1.0';
-export const ARM = 'https://management.azure.com';
 
 export interface RequestOptions extends TokenOptions {
   method?: string;
   body?: unknown;
 }
 
-function resourceOf(url: string): Resource {
-  return url.startsWith(ARM) ? 'arm' : 'graph';
-}
-
 function absolute(url: string): string {
   return url.startsWith('https://') ? url : `${GRAPH}${url}`;
 }
 
-/** Calls Graph or ARM with a bearer token. Retries once with a fresh token on 401. */
+/** Calls Microsoft Graph with a bearer token. Retries once with a fresh token on 401. */
 export async function api<T = unknown>(url: string, opts: RequestOptions = {}): Promise<T> {
   const full = absolute(url);
-  const resource = resourceOf(full);
   for (let attempt = 0; ; attempt++) {
-    const token = await getToken(resource, { ...opts, forceRefresh: attempt > 0 || opts.forceRefresh });
+    const token = await getToken({ ...opts, forceRefresh: attempt > 0 || opts.forceRefresh });
     const res = await fetch(full, {
       method: opts.method ?? 'GET',
       headers: {
@@ -63,14 +57,14 @@ function safeJson(text: string): unknown {
   }
 }
 
-/** Follows @odata.nextLink (Graph) or nextLink (ARM) and returns all items. */
+/** Follows @odata.nextLink and returns all items. */
 export async function listAll<T>(url: string, opts: RequestOptions = {}): Promise<T[]> {
   const out: T[] = [];
   let next: string | undefined = url;
   for (let page = 0; next && page < 50; page++) {
-    const res: { value?: T[]; '@odata.nextLink'?: string; nextLink?: string } = await api(next, opts);
+    const res: { value?: T[]; '@odata.nextLink'?: string } = await api(next, opts);
     out.push(...(res.value ?? []));
-    next = res['@odata.nextLink'] ?? res.nextLink;
+    next = res['@odata.nextLink'];
   }
   return out;
 }

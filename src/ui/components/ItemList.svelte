@@ -22,7 +22,7 @@
   let dragKey = $state<string | null>(null);
   let overKey = $state<string | null>(null);
 
-  const KIND = { entra: 'Entra', group: 'Group', azure: 'Azure' } as const;
+  const KIND = { entra: 'Entra', group: 'Group' } as const;
 
   function toggle(key: string) {
     selected = selected.includes(key) ? selected.filter((k) => k !== key) : [...selected, key];

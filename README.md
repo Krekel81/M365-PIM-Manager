@@ -1,6 +1,6 @@
 # M365 PIM Manager
 
-A Chrome and Edge extension that brings all your Privileged Identity Management (PIM) eligibilities together in one place: Entra ID roles, PIM for Groups and Azure resource roles.
+A Chrome and Edge extension that brings all your Privileged Identity Management (PIM) eligibilities together in one place: Entra ID roles and PIM for Groups.
 
 ## Features
 
@@ -34,10 +34,7 @@ Then load it unpacked:
 
 ## First-time tenant setup
 
-The extension signs in with Microsoft's own public clients, so you do not need an app registration:
-
-- **Microsoft Graph PowerShell** (`14d82eec-204b-4c2f-b7e8-296a70dab67e`) for Entra roles and groups
-- **Microsoft Azure PowerShell** (`1950a258-227b-4e31-a9cf-717495945fc2`) for Azure resource roles
+The extension signs in with Microsoft's own public client **Microsoft Graph PowerShell** (`14d82eec-204b-4c2f-b7e8-296a70dab67e`), so you do not need an app registration.
 
 Activating roles needs delegated permissions that only an administrator can consent to. A Global Administrator or Privileged Role Administrator grants them once for the whole tenant. Run this in PowerShell and tick **Consent on behalf of your organization** in the prompt:
 
@@ -70,8 +67,8 @@ After that, every user can sign in from the extension.
 
 - **"Access denied. Admin consent for the PIM permissions may be missing."** Run the consent step above.
 - **Requirements show a "?".** Reading PIM policies needs a directory reader role. Without one, the extension learns each requirement from the first activation and remembers it.
-- **"Microsoft refused the token request because the browser added an Origin header."** Your browser did not apply the header rule. Create your own app registration instead: a public client with the redirect URIs `https://login.microsoftonline.com/common/oauth2/nativeclient` (Graph) and `http://localhost` (Azure), plus the same delegated permissions. Enter its client id under Settings, Advanced.
-- **Test token refresh** in Settings shows whether silent token renewal works for Graph and Azure.
+- **"Microsoft refused the token request because the browser added an Origin header."** Your browser did not apply the header rule. Create your own app registration instead: a public client with the redirect URI `https://login.microsoftonline.com/common/oauth2/nativeclient` and the same delegated permissions. Enter its client id under Settings, Advanced.
+- **Test token refresh** in Settings shows whether silent token renewal works.
 
 ## Development
 
