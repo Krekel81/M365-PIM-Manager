@@ -207,7 +207,14 @@ describe('ActivateDialog', () => {
           type: 'activate',
           label: 'Role a',
           inputs: [
-            { key: 'entra:a:/', justification: 'Working on Role a', ticketNumber: 'INC-7', ticketSystem: 'ServiceNow', durationMinutes: 60 },
+            {
+              key: 'entra:a:/',
+              justification: 'Working on Role a',
+              template: 'Working on {role}',
+              ticketNumber: 'INC-7',
+              ticketSystem: 'ServiceNow',
+              durationMinutes: 60,
+            },
           ],
         },
       ]);
@@ -232,9 +239,9 @@ describe('ActivateDialog', () => {
           type: 'activate',
           label: '3 items',
           inputs: [
-            { key: 'entra:a:/', justification: 'Working on Role a [M]', ticketNumber: 'INC-1', ticketSystem: undefined, durationMinutes: 30 },
-            { key: 'entra:b:/', justification: 'Own reason for Role b [M]', ticketNumber: 'CHG-2', ticketSystem: undefined, durationMinutes: 480 },
-            { key: 'entra:c:/', justification: 'Working on Role c [M]', ticketNumber: 'INC-1', ticketSystem: undefined, durationMinutes: 480 },
+            { key: 'entra:a:/', justification: 'Working on Role a [M]', template: 'Working on {role}', ticketNumber: 'INC-1', ticketSystem: undefined, durationMinutes: 30 },
+            { key: 'entra:b:/', justification: 'Own reason for Role b [M]', template: 'Own reason for {role}', ticketNumber: 'CHG-2', ticketSystem: undefined, durationMinutes: 480 },
+            { key: 'entra:c:/', justification: 'Working on Role c [M]', template: 'Working on {role}', ticketNumber: 'INC-1', ticketSystem: undefined, durationMinutes: 480 },
           ],
         },
       ]);
@@ -261,6 +268,19 @@ describe('ActivateDialog', () => {
       await settle();
       const request = bg.requests[0] as Extract<(typeof bg.requests)[number], { type: 'activate' }>;
       expect(request.inputs[0].justification).toBe('Working on Role a');
+      expect(request.inputs[0].template).toBe('Working on {role}');
+    });
+
+    it('sends the text as typed, so a reactivation can fill in the variables again', async () => {
+      const bg = fakeBackground({ activate: [] });
+      const d = open([role('a')], { settings: { marker: '[M]' } });
+      setValue(d.justification(), 'Incident {ticket} on {date}');
+      setValue(d.ticket(), 'INC-9');
+      click(d.submit());
+      await settle();
+      const request = bg.requests[0] as Extract<(typeof bg.requests)[number], { type: 'activate' }>;
+      expect(request.inputs[0].template).toBe('Incident {ticket} on {date}');
+      expect(request.inputs[0].justification).toMatch(/^Incident INC-9 on \d{4}-\d{2}-\d{2} \[M\]$/);
     });
 
     it('remembers the duration for items marked as default and keeps other defaults', async () => {

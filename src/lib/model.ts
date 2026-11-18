@@ -100,7 +100,12 @@ export interface ItemPref {
 
 export interface ActivationInput {
   key: string;
+  /** The text PIM receives: variables filled in and the marker added. */
   justification: string;
+  /** The justification as written, before its variables were filled in. A reactivation renders it again. */
+  template?: string;
+  /** Name of the preset the activation came from, for the {preset} variable. */
+  presetName?: string;
   ticketNumber?: string;
   ticketSystem?: string;
   durationMinutes: number;

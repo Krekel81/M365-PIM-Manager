@@ -10,7 +10,7 @@ export interface Settings {
   tenant: string;
   graphClientId: string;
   graphRedirectUri: string;
-  /** Justification template. Supports {role}, {type}, {scope}, {preset}, {date}, {time}, {user}, {upn}. */
+  /** Justification template. Supports {role}, {type}, {scope}, {preset}, {date}, {time}, {user}, {upn}, {ticket}. */
   template: string;
   /** Secret marker added to every justification. */
   marker: string;

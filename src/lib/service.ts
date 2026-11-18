@@ -30,7 +30,7 @@ import type {
   Requirements,
   Snapshot,
 } from './model';
-import { defaultDuration, reactivationInput } from './duration';
+import { activationInput, reactivationInput } from './inputs';
 import {
   approvedMessage,
   expiryMessage,
@@ -42,7 +42,7 @@ import {
 } from './notifications';
 import { DEFAULT_SETTINGS, loadSyncState, type Settings } from './settings';
 import { sortItems } from './sorting';
-import { buildJustification, withMarker } from './template';
+import { withMarker } from './template';
 
 const POLICY_TTL_MS = 60 * 60 * 1000;
 
@@ -227,24 +227,11 @@ export interface InputOptions {
 /** Builds activation inputs for the given keys from settings, per-item defaults and the template. */
 export async function buildInputs(keys: string[], opts: InputOptions = {}): Promise<ActivationInput[]> {
   const [sync, snapshot, account] = await Promise.all([loadSyncState(), getSnapshot(), getAccount()]);
-  const { settings } = sync;
+  const text = { text: opts.justification ?? opts.template, presetName: opts.presetName, ticketNumber: opts.ticketNumber };
   const out: ActivationInput[] = [];
   for (const key of keys) {
     const item = snapshot?.items.find((i) => i.key === key);
-    if (!item) continue;
-    const text = opts.justification ?? opts.template ?? settings.template;
-    out.push({
-      key,
-      justification: buildJustification(
-        text,
-        { item, account, preset: opts.presetName, ticket: opts.ticketNumber },
-        settings.marker,
-        settings.markerPosition,
-      ),
-      ticketNumber: opts.ticketNumber,
-      ticketSystem: settings.ticketSystem || undefined,
-      durationMinutes: defaultDuration(item, sync),
-    });
+    if (item) out.push(activationInput(item, sync, account, text));
   }
   return out;
 }
@@ -567,9 +554,7 @@ async function prepareReactivation(key: string): Promise<{ item: EligibleItem; i
   const { item, account, snapshot } = await itemAndAccount(key);
   const sync = await loadSyncState();
   const lastInputs = ((await browser.storage.local.get('lastInputs')).lastInputs ?? {}) as Record<string, ActivationInput>;
-  const base = lastInputs[key] ?? (await buildInputs([key]))[0];
-  if (!base) throw new Error('Nothing to reactivate.');
-  const input = reactivationInput(item, sync, base);
+  const input = reactivationInput(item, sync, account, lastInputs[key]);
   if (item.requirements.ticket && !input.ticketNumber) {
     throw new Error(`${item.name} needs a ticket number. Deactivate it and activate it from the dialog instead.`);
   }

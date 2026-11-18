@@ -44,9 +44,13 @@
     return ((row.override && row.ticket.trim()) || ticket).trim();
   }
 
+  /** The item's own text when it has one, otherwise the shared text. Still with its variables. */
+  function textFor(row: Row): string {
+    return row.override && row.justification.trim() ? row.justification : justification;
+  }
+
   function render(row: Row): string {
-    const text = row.override && row.justification.trim() ? row.justification : justification;
-    return buildJustification(text, { item: row.item, account: app.account, ticket: ticketFor(row) }, settings.marker, settings.markerPosition);
+    return buildJustification(textFor(row), { item: row.item, account: app.account, ticket: ticketFor(row) }, settings.marker, settings.markerPosition);
   }
 
   const missing = $derived(rows.filter((r) => r.item.requirements.ticket && !ticketFor(r)).map((r) => r.item.name));
@@ -67,6 +71,8 @@
       return {
         key: r.item.key,
         justification: render(r),
+        // Kept so a reactivation can fill in the variables again, with the date of that day.
+        template: textFor(r),
         ticketNumber: t || undefined,
         ticketSystem: settings.ticketSystem || undefined,
         durationMinutes: r.duration,

@@ -418,17 +418,21 @@ describe('buildInputs', () => {
 
     const inputs = await buildInputs([admin.key, 'entra:gone:/', team.key], { presetName: 'Morning', ticketNumber: 'INC1' });
 
+    const shared = { template: '{role} for {user} {preset}', presetName: 'Morning', ticketNumber: 'INC1', ticketSystem: 'ServiceNow' };
     expect(inputs).toEqual([
-      { key: admin.key, justification: '#pim Role r1 for Admin Morning', ticketNumber: 'INC1', ticketSystem: 'ServiceNow', durationMinutes: 60 },
-      { key: team.key, justification: '#pim Group g1 for Admin Morning', ticketNumber: 'INC1', ticketSystem: 'ServiceNow', durationMinutes: 30 },
+      { key: admin.key, justification: '#pim Role r1 for Admin Morning', ...shared, durationMinutes: 60 },
+      { key: team.key, justification: '#pim Group g1 for Admin Morning', ...shared, durationMinutes: 30 },
     ]);
   });
 
   it('prefers a shared justification over a template, and a template over the setting', async () => {
     const item = role('r1');
     await fakeBrowser.storage.local.set({ snapshot: snapshot([item]) });
-    expect((await buildInputs([item.key], { template: 'Template {role}' }))[0].justification).toBe('Template Role r1');
-    expect((await buildInputs([item.key], { template: 'Template {role}', justification: 'Shared {role}' }))[0].justification).toBe('Shared Role r1');
+    expect((await buildInputs([item.key], { template: 'Template {role}' }))[0]).toMatchObject({ justification: 'Template Role r1', template: 'Template {role}' });
+    expect((await buildInputs([item.key], { template: 'Template {role}', justification: 'Shared {role}' }))[0]).toMatchObject({
+      justification: 'Shared Role r1',
+      template: 'Shared {role}',
+    });
 
     const [plain] = await buildInputs([item.key]);
     expect(plain.justification).toMatch(/^Activated Role r1 via M365 PIM Manager on \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
@@ -897,7 +901,14 @@ describe('reactivate', () => {
     const item = role('r1');
     await setup({ items: [item], active: [active(item.key)] });
     await fakeBrowser.storage.sync.set({ itemPrefs: { [item.key]: { durationMinutes: 120 } } });
-    const previous: ActivationInput = { key: item.key, justification: 'Earlier reason', durationMinutes: 30, ticketNumber: 'INC7', ticketSystem: 'ServiceNow' };
+    const previous: ActivationInput = {
+      key: item.key,
+      justification: 'Earlier reason for Role r1',
+      template: 'Earlier reason for {role}',
+      durationMinutes: 30,
+      ticketNumber: 'INC7',
+      ticketSystem: 'ServiceNow',
+    };
     await fakeBrowser.storage.local.set({ lastInputs: { [item.key]: previous } });
     const { list } = watchNotices();
 
@@ -907,7 +918,7 @@ describe('reactivate', () => {
     expect(auth.getToken).toHaveBeenCalledWith({ claims: undefined, interactive: true });
     expect(graph.deactivateGraph).toHaveBeenCalledWith(ACCOUNT.oid, expect.objectContaining({ key: item.key }), 'Deactivated Role r1 via M365 PIM Manager');
     expect(graph.activateGraph).toHaveBeenCalledWith(
-      expect.objectContaining({ justification: 'Earlier reason', durationMinutes: 120, ticketNumber: 'INC7', ticketSystem: 'ServiceNow' }),
+      expect.objectContaining({ justification: 'Earlier reason for Role r1', durationMinutes: 120, ticketNumber: 'INC7' }),
       { claims: undefined, interactive: true },
     );
     expect(graph.deactivateGraph.mock.invocationCallOrder[0]).toBeLessThan(graph.activateGraph.mock.invocationCallOrder[0]);
@@ -958,6 +969,44 @@ describe('reactivate', () => {
       status: 'failed',
       message: 'Deactivated, but activating again failed: The request is invalid.',
     });
+  });
+
+  it('renders the earlier text again, with the marker and the date and time of now', async () => {
+    const item = role('r1');
+    await setup({ items: [item], active: [active(item.key)], settings: { marker: '[PIMX-C8854F9370]' } });
+    // Activated before the marker was set, on another day.
+    const previous: ActivationInput = {
+      key: item.key,
+      justification: 'Activated Role r1 via M365 PIM Manager on 2026-11-16 08:05',
+      template: DEFAULT_SETTINGS.template,
+      durationMinutes: 60,
+    };
+    await fakeBrowser.storage.local.set({ lastInputs: { [item.key]: previous } });
+
+    const before = Date.now();
+    await reactivate(item.key);
+    await reactivate(item.key);
+    const after = Date.now();
+
+    const sent = graph.activateGraph.mock.calls.map((call) => (call[0] as { justification: string }).justification);
+    expect(sent).toHaveLength(2);
+    for (const text of sent) {
+      expect(text).toMatch(/^Activated Role r1 via M365 PIM Manager on \d{4}-\d{2}-\d{2} \d{2}:\d{2} \[PIMX-C8854F9370\]$/);
+      const [, day, time] = /on (\S+) (\S+) /.exec(text)!;
+      const at = new Date(`${day}T${time}`).getTime();
+      expect(at).toBeGreaterThanOrEqual(before - 60_000);
+      expect(at).toBeLessThanOrEqual(after);
+    }
+    expect((await local<Record<string, ActivationInput>>('lastInputs'))[item.key]).toMatchObject({ template: DEFAULT_SETTINGS.template, justification: sent[1] });
+  });
+
+  it('renders the template from the settings for an earlier activation saved without its text', async () => {
+    const item = role('r1');
+    await setup({ items: [item], active: [active(item.key)], settings: { marker: '[M]', template: 'Again {role} {ticket}' } });
+    const legacy: ActivationInput = { key: item.key, justification: 'Stale reason', ticketNumber: 'INC7', durationMinutes: 30 };
+    await fakeBrowser.storage.local.set({ lastInputs: { [item.key]: legacy } });
+    await reactivate(item.key);
+    expect(graph.activateGraph).toHaveBeenCalledWith(expect.objectContaining({ justification: 'Again Role r1 INC7 [M]', ticketNumber: 'INC7' }), expect.anything());
   });
 
   it('uses the template and the policy maximum when there was no earlier activation here', async () => {
