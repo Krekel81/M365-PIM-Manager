@@ -13,7 +13,7 @@ export type Request =
   | { type: 'reactivate'; key: string }
   | { type: 'runPreset'; id: string }
   | { type: 'diagnose' }
-  | { type: 'openWindow' }
+  | { type: 'openTab' }
   | { type: 'testNotification' };
 
 export interface Responses {
@@ -27,7 +27,7 @@ export interface Responses {
   reactivate: ActivationResult[];
   runPreset: ActivationResult[];
   diagnose: Diagnosis;
-  openWindow: void;
+  openTab: void;
   testNotification: void;
 }
 

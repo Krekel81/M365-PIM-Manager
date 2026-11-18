@@ -22,7 +22,7 @@ const service = vi.hoisted(() => ({
   settleInterruptedJob: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({ getToken: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }));
-const appWindow = vi.hoisted(() => ({ openAppWindow: vi.fn(), rememberBounds: vi.fn() }));
+const managerTab = vi.hoisted(() => ({ openManagerTab: vi.fn() }));
 
 // A vi.fn handles the promises it returns itself, which would hide a listener that forgets to
 // catch a failure. Handing out a fresh promise keeps that visible as an unhandled rejection,
@@ -44,14 +44,14 @@ const unhandledVisible = vi.hoisted(
 
 vi.mock('@/lib/service', () => unhandledVisible(service));
 vi.mock('@/lib/auth/tokens', () => unhandledVisible(auth));
-vi.mock('@/lib/app-window', () => unhandledVisible(appWindow));
+vi.mock('@/lib/manager-tab', () => unhandledVisible(managerTab));
 
 const SNAPSHOT = snapshot([role('r1')]);
 const RESULTS: ActivationResult[] = [{ key: 'entra:r1:/', name: 'Role r1', status: 'activated', durationMinutes: 60 }];
 const INPUTS: ActivationInput[] = [{ key: 'entra:r1:/', justification: 'Routine work', durationMinutes: 60 }];
 
 beforeEach(() => {
-  for (const fn of [...Object.values(service), ...Object.values(auth), ...Object.values(appWindow)]) {
+  for (const fn of [...Object.values(service), ...Object.values(auth), ...Object.values(managerTab)]) {
     fn.mockReset();
     fn.mockResolvedValue(undefined);
   }
@@ -149,9 +149,9 @@ describe('messages', () => {
     expect(await send({ type: 'diagnose' })).toEqual({ ok: true, value: { graph: 'no network' } });
   });
 
-  it('opens the app window', async () => {
-    expect(await send({ type: 'openWindow' })).toEqual({ ok: true, value: undefined });
-    expect(appWindow.openAppWindow).toHaveBeenCalledTimes(1);
+  it('opens the manager tab', async () => {
+    expect(await send({ type: 'openTab' })).toEqual({ ok: true, value: undefined });
+    expect(managerTab.openManagerTab).toHaveBeenCalledTimes(1);
   });
 
   it('shows a test notification, or explains why it cannot', async () => {
@@ -229,20 +229,20 @@ describe('alarms', () => {
 });
 
 describe('notification clicks', () => {
-  it('closes the notification and opens the app window', async () => {
+  it('closes the notification and opens the manager tab', async () => {
     const clear = vi.spyOn(fakeBrowser.notifications, 'clear');
-    appWindow.openAppWindow.mockRejectedValueOnce(new Error('No window'));
+    managerTab.openManagerTab.mockRejectedValueOnce(new Error('No tab'));
     await fakeBrowser.notifications.onClicked.trigger('job|1');
     await settle();
     expect(clear).toHaveBeenCalledWith('job|1');
-    expect(appWindow.openAppWindow).toHaveBeenCalledTimes(1);
+    expect(managerTab.openManagerTab).toHaveBeenCalledTimes(1);
   });
 
   it('only closes the test notification', async () => {
     const clear = vi.spyOn(fakeBrowser.notifications, 'clear');
     await fakeBrowser.notifications.onClicked.trigger('test|1000');
     expect(clear).toHaveBeenCalledWith('test|1000');
-    expect(appWindow.openAppWindow).not.toHaveBeenCalled();
+    expect(managerTab.openManagerTab).not.toHaveBeenCalled();
   });
 
   it('reactivates from the reminder and only closes it on Dismiss', async () => {
@@ -267,12 +267,15 @@ describe('other events', () => {
     expect(service.rescheduleAlarms).toHaveBeenCalledTimes(1);
   });
 
-  it('remembers the bounds of a moved or resized window', async () => {
-    appWindow.rememberBounds.mockRejectedValueOnce(new Error('storage failed'));
-    const bounds = { id: 42, left: 10, top: 20, width: 700, height: 900 };
-    await fakes().onBoundsChanged.trigger(bounds);
+  it('drops the window size older versions remembered, once it updates', async () => {
+    const bounds = { width: 600, height: 820 };
+    await fakeBrowser.storage.local.set({ windowBounds: bounds, account: ACCOUNT });
+    await fakeBrowser.runtime.onInstalled.trigger({ reason: 'install' } as never);
     await settle();
-    expect(appWindow.rememberBounds).toHaveBeenCalledWith(bounds);
+    expect(await fakeBrowser.storage.local.get(['windowBounds', 'account'])).toEqual({ windowBounds: bounds, account: ACCOUNT });
+    await fakeBrowser.runtime.onInstalled.trigger({ reason: 'update' } as never);
+    await settle();
+    expect(await fakeBrowser.storage.local.get(['windowBounds', 'account'])).toEqual({ account: ACCOUNT });
   });
 
   it('closes a job the previous service worker left running, and ignores a failure', async () => {

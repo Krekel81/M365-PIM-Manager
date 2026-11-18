@@ -9,7 +9,7 @@ import { fakes } from '../helpers/fake-apis';
 import { ACCOUNT, active, group, pending, role, snapshot } from '../helpers/items';
 import { button, cleanup, click, fakeBackground, render, resetApp, setChecked, setValue, settle, text } from '../helpers/ui';
 
-type Mode = 'popup' | 'sidepanel' | 'window';
+type Mode = 'popup' | 'sidepanel' | 'tab';
 
 interface Seed {
   account?: Account | null;
@@ -481,15 +481,28 @@ describe('App', () => {
     it('shows the buttons that fit each mode', async () => {
       const popup = await open('popup');
       expect(popup.header('Open in side panel')).not.toBeNull();
-      expect(popup.header('Open in window')).not.toBeNull();
+      expect(popup.header('Open in tab')?.title).toBe('Open in a browser tab');
       cleanup();
       const panel = await open('sidepanel');
       expect(panel.header('Open in side panel')).toBeNull();
-      expect(panel.header('Open in window')).not.toBeNull();
+      expect(panel.header('Open in tab')).not.toBeNull();
       cleanup();
-      const win = await open('window');
-      expect(win.header('Open in side panel')).toBeNull();
-      expect(win.header('Open in window')).toBeNull();
+      const page = await open('tab');
+      expect(page.header('Open in side panel')).toBeNull();
+      expect(page.header('Open in tab')).toBeNull();
+    });
+
+    it('fills the side panel and keeps a readable column in a tab', async () => {
+      const shell = (a: { target: HTMLElement }) => a.target.querySelector('.app') as HTMLElement;
+      const panel = await open('sidepanel');
+      expect(shell(panel).classList.contains('full')).toBe(true);
+      expect(shell(panel).classList.contains('tab')).toBe(false);
+      cleanup();
+      const page = await open('tab');
+      expect(shell(page).classList.contains('full')).toBe(true);
+      expect(shell(page).classList.contains('tab')).toBe(true);
+      expect(shell(page).style.width).toBe('');
+      expect(page.target.querySelector('.grip')).toBeNull();
     });
 
     it('opens the side panel for this window and closes the popup', async () => {
@@ -520,28 +533,28 @@ describe('App', () => {
       expect(close).not.toHaveBeenCalled();
     });
 
-    it('opens the app window and closes only the popup', async () => {
-      const bg = fakeBackground({ openWindow: undefined });
+    it('opens the manager tab and closes only the popup', async () => {
+      const bg = fakeBackground({ openTab: undefined });
       const popup = await open('popup');
-      click(popup.header('Open in window'));
+      click(popup.header('Open in tab'));
       await settle();
-      expect(bg.types()).toEqual(['openWindow']);
+      expect(bg.types()).toEqual(['openTab']);
       expect(close).toHaveBeenCalledOnce();
       cleanup();
       const panel = await open('sidepanel');
-      click(panel.header('Open in window'));
+      click(panel.header('Open in tab'));
       await settle();
-      expect(bg.types()).toEqual(['openWindow', 'openWindow']);
+      expect(bg.types()).toEqual(['openTab', 'openTab']);
       expect(close).toHaveBeenCalledOnce();
     });
 
-    it('keeps the popup open with an error when the window does not open', async () => {
-      fakeBackground({ openWindow: new Error('Could not open the window.') });
+    it('keeps the popup open with an error when the tab does not open', async () => {
+      fakeBackground({ openTab: new Error('Could not open the tab.') });
       const a = await open('popup');
-      click(a.header('Open in window'));
+      click(a.header('Open in tab'));
       await settle();
       expect(close).not.toHaveBeenCalled();
-      expect(app.toast).toEqual({ text: 'Could not open the window.', error: true });
+      expect(app.toast).toEqual({ text: 'Could not open the tab.', error: true });
     });
   });
 

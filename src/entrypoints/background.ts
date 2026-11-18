@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { getToken, signIn, signOut } from '@/lib/auth/tokens';
 import { envelope, type Diagnosis, type Request } from '@/lib/messaging';
-import { openAppWindow, rememberBounds } from '@/lib/app-window';
+import { openManagerTab } from '@/lib/manager-tab';
 import { isTestNotification, notify, sendTestNotification } from '@/lib/notifications';
 import {
   activateMany,
@@ -57,8 +57,8 @@ function handle(request: Request): Promise<unknown> {
       return runPreset(request.id);
     case 'diagnose':
       return diagnose();
-    case 'openWindow':
-      return openAppWindow();
+    case 'openTab':
+      return openManagerTab();
     case 'testNotification':
       return sendTestNotification();
     default:
@@ -95,7 +95,7 @@ export default defineBackground(() => {
 
   browser.notifications.onClicked.addListener((id) => {
     void browser.notifications.clear(id);
-    if (!isTestNotification(id)) void openAppWindow().catch(() => undefined);
+    if (!isTestNotification(id)) void openManagerTab().catch(() => undefined);
   });
 
   browser.notifications.onButtonClicked.addListener((id, index) => {
@@ -109,10 +109,10 @@ export default defineBackground(() => {
     if (area === 'sync' && 'settings' in changes) void rescheduleAlarms().catch(() => undefined);
   });
 
-  browser.windows.onBoundsChanged.addListener((win) => void rememberBounds(win).catch(() => undefined));
-
-  browser.runtime.onInstalled.addListener(() => {
+  browser.runtime.onInstalled.addListener((details) => {
     void browser.alarms.create('refresh', { periodInMinutes: 15 });
+    // Versions before the manager tab remembered the size of their own window.
+    if (details.reason === 'update') void browser.storage.local.remove('windowBounds').catch(() => undefined);
   });
   browser.runtime.onStartup.addListener(() => {
     void browser.alarms.create('refresh', { periodInMinutes: 15 });

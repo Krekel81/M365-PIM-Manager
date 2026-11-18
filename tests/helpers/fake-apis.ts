@@ -27,12 +27,12 @@ function createFakes() {
   return {
     onCommand: fakeEvent<(command: string) => unknown>(),
     getAllCommands: vi.fn(async (): Promise<{ name?: string; shortcut?: string; description?: string }[]> => []),
-    onBoundsChanged: fakeEvent<(win: { id?: number; left?: number; top?: number; width?: number; height?: number }) => unknown>(),
     getPermissionLevel: vi.fn(async (): Promise<string> => 'granted'),
     updateSessionRules: vi.fn(async (_options: unknown) => undefined),
     getSessionRules: vi.fn(async (): Promise<unknown[]> => []),
     openSidePanel: vi.fn(async (_options: unknown) => undefined),
     getPlatformInfo: vi.fn(async () => ({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' })),
+    getContexts: vi.fn(async (_filter: unknown): Promise<unknown[]> => []),
   };
 }
 
@@ -47,7 +47,6 @@ export function installFakeApis(): void {
   current = createFakes();
   const b = fakeBrowser as any;
   b.commands = { onCommand: current.onCommand, getAll: current.getAllCommands };
-  b.windows.onBoundsChanged = current.onBoundsChanged;
   b.notifications.getPermissionLevel = current.getPermissionLevel;
   b.declarativeNetRequest = {
     ...b.declarativeNetRequest,
@@ -56,4 +55,5 @@ export function installFakeApis(): void {
   };
   b.sidePanel = { ...b.sidePanel, open: current.openSidePanel };
   b.runtime.getPlatformInfo = current.getPlatformInfo;
+  b.runtime.getContexts = current.getContexts;
 }

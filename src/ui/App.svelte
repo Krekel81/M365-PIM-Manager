@@ -13,7 +13,7 @@
   import { send } from '@/lib/messaging';
   import { POPUP_DEFAULT } from '@/lib/popup-size';
 
-  let { mode }: { mode: 'popup' | 'sidepanel' | 'window' } = $props();
+  let { mode }: { mode: 'popup' | 'sidepanel' | 'tab' } = $props();
 
   type Tab = 'favourites' | 'all' | 'roles' | 'groups' | 'active' | 'presets' | 'settings';
   const listTabs: { id: Tab; label: string }[] = [
@@ -65,10 +65,10 @@
     );
   }
 
-  /** Closes the popup only once the window is open, so a failure stays visible. */
-  async function openWindow() {
+  /** Closes the popup only once the tab is open, so a failure stays visible. */
+  async function openTab() {
     try {
-      await send({ type: 'openWindow' });
+      await send({ type: 'openTab' });
     } catch (e) {
       app.flash(e instanceof Error ? e.message : String(e), true);
       return;
@@ -134,6 +134,7 @@
 <div
   class="app"
   class:full={mode !== 'popup'}
+  class:tab={mode === 'tab'}
   style:width={mode === 'popup' ? `${app.popupSize.width}px` : undefined}
   style:height={mode === 'popup' ? `${app.popupSize.height}px` : undefined}
 >
@@ -156,8 +157,8 @@
       {#if mode === 'popup'}
         <button class="icon" title="Open in side panel" aria-label="Open in side panel" onclick={openSidePanel}>&#x25eb;</button>
       {/if}
-      {#if mode !== 'window'}
-        <button class="icon" title="Open in a resizable window" aria-label="Open in window" onclick={openWindow}>&#x29c9;</button>
+      {#if mode !== 'tab'}
+        <button class="icon" title="Open in a browser tab" aria-label="Open in tab" onclick={openTab}>&#x29c9;</button>
       {/if}
       <button
         class="icon"
