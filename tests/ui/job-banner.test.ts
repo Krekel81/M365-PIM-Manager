@@ -75,4 +75,43 @@ describe('JobBanner', () => {
     const { target } = render(JobBanner);
     expect(target.querySelector('.job.running')).not.toBeNull();
   });
+
+  it('shows a spinner next to the progress while running', () => {
+    app.job = job({ running: true, total: 2 });
+    const { target } = render(JobBanner);
+    const progress = target.querySelector('.progress');
+    expect(progress?.getAttribute('role')).toBe('status');
+    expect(progress?.querySelector('.spinner')).not.toBeNull();
+    expect(text(progress!)).toBe('Working 0/2...');
+  });
+
+  it('says it updates the list once every item has a result', () => {
+    app.job = job({ running: true, results: [{ key: 'a', name: 'A', status: 'activated' }] });
+    const { target } = render(JobBanner);
+    expect(text(target.querySelector('.progress')!)).toBe('Updating the list...');
+    expect(target.querySelector('button[aria-label="Dismiss"]')).toBeNull();
+  });
+
+  it('says Reactivating while a reactivation runs', () => {
+    app.job = job({ running: true, kind: 'reactivate', keys: ['a'] });
+    const { target } = render(JobBanner);
+    expect(text(target.querySelector('.progress')!)).toBe('Reactivating...');
+  });
+
+  it('shows Done once the job ends', () => {
+    app.job = job({ running: true });
+    const { target } = render(JobBanner);
+    expect(target.querySelector('.job.running')).not.toBeNull();
+    app.job = job({ results: [{ key: 'a', name: 'A', status: 'activated' }] });
+    flushSync();
+    expect(target.querySelector('.job.running')).toBeNull();
+    expect(target.querySelector('.progress')).toBeNull();
+    expect(text(target.querySelector('.job-head')!)).toContain('Done');
+  });
+
+  it('gives up on a job that claims to have run for over an hour', () => {
+    app.job = job({ running: true, startedAt: new Date(app.now - 61 * 60_000).toISOString() });
+    const { target } = render(JobBanner);
+    expect(target.querySelector('.job')).toBeNull();
+  });
 });

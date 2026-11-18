@@ -216,6 +216,34 @@ async function setJob(job: Job): Promise<void> {
   await browser.storage.local.set({ job });
 }
 
+/** Counts the jobs this service worker started, see settleInterruptedJob. */
+let jobsStarted = 0;
+
+async function startJob(job: Job): Promise<void> {
+  jobsStarted++;
+  await setJob(job);
+}
+
+/**
+ * Closes a job that an earlier service worker left running when it stopped, so the UI does not
+ * wait for it forever. Call it when the service worker starts. A job this one started meanwhile is
+ * left alone.
+ */
+export async function settleInterruptedJob(): Promise<void> {
+  const before = jobsStarted;
+  const [stored, snapshot] = await Promise.all([browser.storage.local.get('job'), getSnapshot()]);
+  const job = stored.job as Job | undefined;
+  if (!job?.running || jobsStarted !== before) return;
+  const done = new Set(job.results.map((r) => r.key));
+  for (const key of job.keys ?? []) {
+    if (done.has(key)) continue;
+    const name = snapshot?.items.find((i) => i.key === key)?.name ?? key;
+    job.results.push({ key, name, status: 'failed', message: 'Stopped before it finished. Refresh to see what is active.' });
+  }
+  job.running = false;
+  await setJob(job);
+}
+
 export interface InputOptions {
   template?: string;
   presetName?: string;
@@ -384,26 +412,28 @@ function uniqueByKey(inputs: ActivationInput[]): ActivationInput[] {
 interface RunOptions {
   /** The items were just deactivated, so the cached snapshot may still show them as active. */
   reactivate?: boolean;
-  /** Id of a notice that is already showing, so the progress and the result replace it. */
-  jobId?: string;
+  /** The job a reactivation already started. Its notice and banner carry on with this run. */
+  job?: Pick<Job, 'id' | 'startedAt'>;
 }
 
 async function runActivation(requested: ActivationInput[], label: string, opts: RunOptions = {}): Promise<ActivationResult[]> {
   const stop = keepAlive();
   const inputs = uniqueByKey(requested);
   const job: Job = {
-    id: opts.jobId ?? crypto.randomUUID(),
+    id: opts.job?.id ?? crypto.randomUUID(),
     label,
     running: true,
-    startedAt: new Date().toISOString(),
+    startedAt: opts.job?.startedAt ?? new Date().toISOString(),
     total: inputs.length,
+    keys: inputs.map((i) => i.key),
+    kind: opts.reactivate ? 'reactivate' : 'activate',
     results: [],
   };
   let settings: Settings = DEFAULT_SETTINGS;
   let snapshot: Snapshot | null = null;
   const nameOf = (key: string) => snapshot?.items.find((i) => i.key === key)?.name ?? key;
   try {
-    await setJob(job);
+    await startJob(job);
     [settings, snapshot] = await Promise.all([loadSyncState().then((s) => s.settings), getSnapshot()]);
     const account = await getAccount();
     if (!account) throw new InteractionRequiredError('Sign in first.');
@@ -438,15 +468,16 @@ async function runActivation(requested: ActivationInput[], label: string, opts: 
     for (const input of inputs) {
       if (!done.has(input.key)) job.results.push({ key: input.key, name: nameOf(input.key), status: 'failed', message: errorText(e) });
     }
-  } finally {
-    job.running = false;
-    await setJob(job).catch(() => undefined);
   }
   try {
+    await setJob(job).catch(() => undefined);
     // Report before refreshing, which can take a few seconds.
     await notifyResult(job, settings.notifyOnActivation);
     await refresh().catch(() => undefined);
   } finally {
+    // The job ends once the list shows its outcome, so the UI keeps its spinners until then.
+    job.running = false;
+    await setJob(job).catch(() => undefined);
     stop();
   }
   return job.results;
@@ -530,24 +561,38 @@ export function reactivate(key: string): Promise<ActivationResult[]> {
 }
 
 async function runReactivation(key: string): Promise<ActivationResult[]> {
-  const jobId = crypto.randomUUID();
   const [snapshot, { settings }] = await Promise.all([getSnapshot(), loadSyncState()]);
   const item = snapshot?.items.find((i) => i.key === key);
   const label = `Reactivate ${item?.name ?? 'activation'}`;
+  // Shown from the start, so the UI marks the item as busy during the sign-in and the deactivation too.
+  const job: Job = {
+    id: crypto.randomUUID(),
+    label,
+    running: true,
+    startedAt: new Date().toISOString(),
+    total: 1,
+    keys: [key],
+    kind: 'reactivate',
+    results: [],
+  };
   const stop = keepAlive();
   let input: ActivationInput;
   try {
+    await startJob(job);
     if (settings.notifyOnActivation) {
-      await notify(jobNotificationId(jobId), label, reactivateMessage(!!item && needsStepUp(item)), { silent: true });
+      await notify(jobNotificationId(job.id), label, reactivateMessage(!!item && needsStepUp(item)), { silent: true });
     }
     input = (await prepareReactivation(key)).input;
   } catch (e) {
-    await notify(jobNotificationId(jobId), label, `Failed: ${errorText(e)}`);
+    job.running = false;
+    job.results = [{ key, name: item?.name ?? key, status: 'failed', message: errorText(e) }];
+    await setJob(job).catch(() => undefined);
+    await notify(jobNotificationId(job.id), label, `Failed: ${errorText(e)}`);
     throw e;
   } finally {
     stop();
   }
-  return runActivation([input], label, { reactivate: true, jobId });
+  return runActivation([input], label, { reactivate: true, job });
 }
 
 async function prepareReactivation(key: string): Promise<{ item: EligibleItem; input: ActivationInput }> {

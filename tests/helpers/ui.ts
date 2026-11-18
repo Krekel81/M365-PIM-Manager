@@ -62,6 +62,7 @@ export function resetApp(): void {
   app.sync = { settings: { ...DEFAULT_SETTINGS }, favourites: [], order: [], presets: [], itemPrefs: {} };
   app.now = Date.now();
   app.pending = 0;
+  app.requests = [];
   app.confirmation?.resolve(false);
   app.confirmation = null;
   app.toast = null;

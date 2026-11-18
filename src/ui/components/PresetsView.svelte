@@ -3,6 +3,7 @@
   import type { Preset } from '@/lib/model';
   import { app } from '../state.svelte';
   import { shortcutsUrl } from '../format';
+  import Spinner from './Spinner.svelte';
 
   let { selected, onrun }: { selected: string[]; onrun: () => void } = $props();
 
@@ -123,6 +124,7 @@
   {:else}
     <ul class="items">
       {#each app.sync.presets as p (p.id)}
+        {@const runningPreset = app.requests.some((r) => r.type === 'runPreset' && r.id === p.id)}
         <li class="item preset">
           <div class="body">
             <div class="name">
@@ -132,7 +134,9 @@
             <div class="detail"><span>{p.itemKeys.map(nameOf).join(', ')}</span></div>
           </div>
           <div class="state">
-            <button class="primary small" disabled={app.busy} onclick={() => run(p)}>Auto-elevate</button>
+            <button class="primary small" disabled={runningPreset} onclick={() => run(p)}
+              >{#if runningPreset}<Spinner />Activating...{:else}Auto-elevate{/if}</button
+            >
             <button class="small" onclick={() => edit(p)}>Edit</button>
             <button class="icon small danger" aria-label="Delete preset" onclick={() => remove(p.id)}>&#x1f5d1;</button>
           </div>

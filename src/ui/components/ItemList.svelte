@@ -2,9 +2,11 @@
   import type { EligibleItem } from '@/lib/model';
   import { defaultDuration } from '@/lib/duration';
   import { moveKey } from '@/lib/sorting';
-  import { app } from '../state.svelte';
+  import { ACTION_LABEL, app } from '../state.svelte';
   import { formatMinutes, timeLeft } from '../format';
+  import Cooldown from './Cooldown.svelte';
   import Requirements from './Requirements.svelte';
+  import Spinner from './Spinner.svelte';
 
   let {
     items,
@@ -49,6 +51,7 @@
 <ul class="items">
   {#each items as item (item.key)}
     {@const active = app.activeByKey.get(item.key)}
+    {@const doing = app.working(item.key)}
     <li
       class="item"
       class:selected={selected.includes(item.key)}
@@ -81,7 +84,7 @@
           type="checkbox"
           aria-label={`Select ${item.name}`}
           checked={selected.includes(item.key)}
-          disabled={active?.state === 'active'}
+          disabled={active?.state === 'active' || !!doing}
           onchange={() => toggle(item.key)}
         />
       {/if}
@@ -103,12 +106,15 @@
         </div>
       </div>
       <div class="state">
-        {#if active?.state === 'active'}
+        {#if doing}
+          <span class="badge busy" role="status"><Spinner />{ACTION_LABEL[doing]}</span>
+        {:else if active?.state === 'active'}
           <span class="badge ok" title={active.endDateTime ?? 'Permanent'}>{timeLeft(active.endDateTime, app.now)}</span>
           {#if !active.permanent && !reorder}
+            <Cooldown start={active.startDateTime} />
             <button
               class="small"
-              disabled={app.busy || app.tooSoon(active.startDateTime)}
+              disabled={app.tooSoon(active.startDateTime)}
               title={app.tooSoon(active.startDateTime)
                 ? 'PIM allows reactivating 5 minutes after activation'
                 : `Start over with your default of ${formatMinutes(defaultDuration(item, app.sync))}`}

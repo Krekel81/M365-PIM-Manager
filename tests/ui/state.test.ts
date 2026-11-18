@@ -276,6 +276,123 @@ describe('resizePopup', () => {
   });
 });
 
+describe('working', () => {
+  const running = (overrides: Partial<Job> = {}): Job => ({
+    ...JOB,
+    running: true,
+    startedAt: new Date(app.now).toISOString(),
+    total: 2,
+    keys: ['entra:a:/', 'entra:b:/'],
+    ...overrides,
+  });
+
+  it('names what a request in flight does to an item', async () => {
+    const release: ((value: never) => void)[] = [];
+    const hold = () => new Promise<never>((resolve) => release.push(resolve));
+    fakeBackground({ activate: hold, quickActivate: hold, runPreset: hold, reactivate: hold, deactivate: hold, cancel: hold, refresh: hold });
+    app.sync = { ...app.sync, presets: [{ id: 'p', name: 'P', itemKeys: ['entra:p:/'], slot: null }] };
+    void app.call({ type: 'activate', inputs: [{ key: 'entra:a:/', justification: 'Work', durationMinutes: 60 }], label: 'A' });
+    void app.call({ type: 'quickActivate', keys: ['entra:q:/'], label: 'Q' });
+    void app.call({ type: 'runPreset', id: 'p' });
+    void app.call({ type: 'runPreset', id: 'gone' });
+    void app.call({ type: 'reactivate', key: 'entra:r:/' });
+    void app.call({ type: 'deactivate', key: 'entra:d:/' });
+    void app.call({ type: 'cancel', key: 'entra:c:/' });
+    void app.call({ type: 'refresh' });
+    const keys = ['a', 'q', 'p', 'r', 'd', 'c', 'x'].map((k) => `entra:${k}:/`);
+    expect(keys.map((k) => app.working(k))).toEqual(['activate', 'activate', 'activate', 'reactivate', 'deactivate', 'cancel', null]);
+    expect(app.sending('refresh')).toBe(true);
+    expect(app.sending('runPreset')).toBe(true);
+    expect(app.sending('signIn')).toBe(false);
+    await settle();
+    for (const resolve of release) resolve(undefined as never);
+    await settle();
+    expect(app.requests).toEqual([]);
+    expect(keys.map((k) => app.working(k))).toEqual([null, null, null, null, null, null, null]);
+    expect(app.sending('refresh')).toBe(false);
+  });
+
+  it('marks the items of a running job until each has a result that ends the work', () => {
+    app.job = running();
+    expect(app.working('entra:a:/')).toBe('activate');
+    expect(app.working('entra:c:/')).toBeNull();
+    app.job = running({
+      results: [
+        { key: 'entra:a:/', name: 'Role a', status: 'activated' },
+        { key: 'entra:b:/', name: 'Role b', status: 'failed', message: 'Denied.' },
+      ],
+    });
+    // The list only shows it as active after the refresh at the end of the job.
+    expect(app.working('entra:a:/')).toBe('activate');
+    expect(app.working('entra:b:/')).toBeNull();
+    app.job = running({
+      results: [
+        { key: 'entra:a:/', name: 'Role a', status: 'pending' },
+        { key: 'entra:b:/', name: 'Role b', status: 'skipped' },
+      ],
+    });
+    expect(app.working('entra:a:/')).toBe('activate');
+    expect(app.working('entra:b:/')).toBeNull();
+    app.job = running({ kind: 'reactivate', keys: ['entra:a:/'], total: 1 });
+    expect(app.working('entra:a:/')).toBe('reactivate');
+  });
+
+  it('prefers the request in flight over the job', async () => {
+    let finish!: () => void;
+    fakeBackground({ deactivate: () => new Promise<void>((resolve) => (finish = resolve)) });
+    app.job = running();
+    const call = app.call({ type: 'deactivate', key: 'entra:a:/' });
+    expect(app.working('entra:a:/')).toBe('deactivate');
+    await settle();
+    finish();
+    await call;
+    expect(app.working('entra:a:/')).toBe('activate');
+  });
+
+  it('ignores finished jobs, jobs saved without keys and jobs cut off an hour ago', () => {
+    app.job = running({ running: false });
+    expect(app.jobRunning).toBe(false);
+    expect(app.working('entra:a:/')).toBeNull();
+    app.job = running({ keys: undefined });
+    expect(app.jobRunning).toBe(true);
+    expect(app.working('entra:a:/')).toBeNull();
+    app.job = running({ startedAt: new Date(app.now - 60 * 60_000 + 1).toISOString() });
+    expect(app.jobRunning).toBe(true);
+    app.now += 1;
+    expect(app.jobRunning).toBe(false);
+    expect(app.working('entra:a:/')).toBeNull();
+  });
+});
+
+describe('loading', () => {
+  it('is on while this window waits for the background or a job runs there', async () => {
+    expect(app.loading).toBe(false);
+    app.job = { ...JOB, running: true, startedAt: new Date(app.now).toISOString() };
+    expect(app.loading).toBe(true);
+    app.job = { ...JOB, running: false };
+    expect(app.loading).toBe(false);
+    let finish!: (value: ReturnType<typeof snapshot>) => void;
+    fakeBackground({ refresh: () => new Promise((resolve) => (finish = resolve)) });
+    const call = app.call({ type: 'refresh' });
+    expect(app.loading).toBe(true);
+    await settle();
+    finish(snapshot([]));
+    await call;
+    expect(app.loading).toBe(false);
+  });
+});
+
+describe('waitLeft', () => {
+  it('counts down to five minutes after the start', () => {
+    expect(app.waitLeft(null)).toBe(0);
+    expect(app.waitLeft(new Date(app.now - 60_000).toISOString())).toBe(4 * 60_000);
+    expect(app.waitLeft(new Date(app.now - 5 * 60_000).toISOString())).toBe(0);
+    expect(app.waitLeft(new Date(app.now - 6 * 60_000).toISOString())).toBe(0);
+    // A start in the future, from a clock that runs behind, waits the full five minutes from there.
+    expect(app.waitLeft(new Date(app.now + 60_000).toISOString())).toBe(6 * 60_000);
+  });
+});
+
 describe('tooSoon', () => {
   it('is true only in the first five minutes', () => {
     expect(app.tooSoon(null)).toBe(false);

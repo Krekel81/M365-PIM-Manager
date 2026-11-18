@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import PresetsView from '@/ui/components/PresetsView.svelte';
-import type { Preset } from '@/lib/model';
+import type { ActivationResult, Preset } from '@/lib/model';
 import { app } from '@/ui/state.svelte';
 import { fakes } from '../helpers/fake-apis';
 import { group, role, snapshot } from '../helpers/items';
@@ -110,11 +110,19 @@ describe('PresetsView', () => {
       expect(v.onrun).toHaveBeenCalledOnce();
     });
 
-    it('blocks running while busy', async () => {
-      const v = await view([preset('1')]);
-      app.pending = 1;
-      flushSync();
-      expect(button(v.card('Preset 1'), 'Auto-elevate')?.disabled).toBe(true);
+    it('shows a spinner on the running preset and leaves the others free', async () => {
+      let finish!: (results: ActivationResult[]) => void;
+      fakeBackground({ runPreset: () => new Promise<ActivationResult[]>((resolve) => (finish = resolve)) });
+      const v = await view([preset('1'), preset('2')]);
+      click(button(v.card('Preset 1'), 'Auto-elevate'));
+      await settle();
+      const running = button(v.card('Preset 1'), 'Activating...');
+      expect(running?.disabled).toBe(true);
+      expect(running?.querySelector('.spinner')).not.toBeNull();
+      expect(button(v.card('Preset 2'), 'Auto-elevate')?.disabled).toBe(false);
+      finish([]);
+      await settle();
+      expect(button(v.card('Preset 1'), 'Auto-elevate')?.disabled).toBe(false);
     });
 
     it('deletes a preset', async () => {

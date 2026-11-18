@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import ItemList from '@/ui/components/ItemList.svelte';
-import type { ActiveEntry, EligibleItem } from '@/lib/model';
+import type { ActivationResult, ActiveEntry, EligibleItem, Job } from '@/lib/model';
 import { app } from '@/ui/state.svelte';
 import { active, group, pending, role, snapshot } from '../helpers/items';
 import { reactive } from '../helpers/reactive.svelte';
@@ -111,16 +111,38 @@ describe('ItemList', () => {
       expect(button(l.row('Role a'), 'Reactivate')?.title).toBe('Start over with your default of 1h 30m');
     });
 
-    it('blocks Reactivate in the first five minutes and while busy', () => {
+    it('blocks Reactivate in the first five minutes and says when it is ready', () => {
       const fresh = active('entra:a:/', { startDateTime: new Date(app.now - 2 * 60_000).toISOString() });
       const l = list([role('a'), role('b')], { active: [fresh, active('entra:b:/')] });
       const early = button(l.row('Role a'), 'Reactivate')!;
       expect(early.disabled).toBe(true);
       expect(early.title).toBe('PIM allows reactivating 5 minutes after activation');
+      const wait = l.row('Role a').querySelector('.badge.wait');
+      expect(wait?.textContent?.trim()).toBe('ready in 3m');
+      expect(wait?.querySelector('.spinner')).not.toBeNull();
       expect(button(l.row('Role b'), 'Reactivate')?.disabled).toBe(false);
-      app.pending = 1;
+      expect(l.row('Role b').querySelector('.badge.wait')).toBeNull();
+      app.now += 3 * 60_000;
       flushSync();
-      expect(button(l.row('Role b'), 'Reactivate')?.disabled).toBe(true);
+      expect(button(l.row('Role a'), 'Reactivate')?.disabled).toBe(false);
+      expect(l.row('Role a').querySelector('.badge.wait')).toBeNull();
+    });
+
+    it('shows a spinner on the item being reactivated and leaves the others free', async () => {
+      let finish!: (results: ActivationResult[]) => void;
+      fakeBackground({ reactivate: () => new Promise<ActivationResult[]>((resolve) => (finish = resolve)) });
+      const l = list([role('a'), role('b')], { active: [active('entra:a:/'), active('entra:b:/')] });
+      click(button(l.row('Role a'), 'Reactivate'));
+      await settle();
+      const badge = l.row('Role a').querySelector('.badge.busy');
+      expect(badge?.textContent).toBe('Reactivating...');
+      expect(badge?.querySelector('.spinner')).not.toBeNull();
+      expect(button(l.row('Role a'), 'Reactivate')).toBeNull();
+      expect(button(l.row('Role b'), 'Reactivate')?.disabled).toBe(false);
+      finish([]);
+      await settle();
+      expect(l.row('Role a').querySelector('.badge.busy')).toBeNull();
+      expect(button(l.row('Role a'), 'Reactivate')?.disabled).toBe(false);
     });
 
     it('shows a permanent assignment without Reactivate', () => {
@@ -267,6 +289,51 @@ describe('ItemList', () => {
       const over = drag(l.row('Role b'), 'dragover');
       expect(over.defaultPrevented).toBe(false);
       expect(l.row('Role b').classList.contains('over')).toBe(false);
+    });
+  });
+
+  describe('while a job runs', () => {
+    const job = (overrides: Partial<Job> = {}): Job => ({
+      id: 'job-1',
+      label: 'Two roles',
+      running: true,
+      startedAt: new Date(app.now).toISOString(),
+      total: 2,
+      keys: ['entra:a:/', 'entra:b:/'],
+      results: [],
+      ...overrides,
+    });
+    const busy = (l: ReturnType<typeof list>, name: string) => l.row(name).querySelector('.badge.busy')?.textContent ?? null;
+    const box = (l: ReturnType<typeof list>, name: string) => l.row(name).querySelector('input[type="checkbox"]') as HTMLInputElement;
+
+    it('shows Activating... on the items still waiting for a result and locks them', () => {
+      app.job = job({ results: [{ key: 'entra:b:/', name: 'Role b', status: 'failed', message: 'Denied.' }] });
+      const l = list([role('a'), role('b'), role('c')]);
+      expect(busy(l, 'Role a')).toBe('Activating...');
+      expect(l.row('Role a').querySelector('.badge.busy .spinner')).not.toBeNull();
+      expect(box(l, 'Role a').disabled).toBe(true);
+      expect(button(l.row('Role a'), 'Activate')).toBeNull();
+      expect(busy(l, 'Role b')).toBeNull();
+      expect(box(l, 'Role b').disabled).toBe(false);
+      expect(button(l.row('Role b'), 'Activate')).not.toBeNull();
+      expect(busy(l, 'Role c')).toBeNull();
+    });
+
+    it('keeps an activated item busy until the job ends with the list loaded again', () => {
+      app.job = job({ results: [{ key: 'entra:a:/', name: 'Role a', status: 'activated' }] });
+      const l = list([role('a'), role('b')]);
+      expect(busy(l, 'Role a')).toBe('Activating...');
+      app.job = { ...app.job, running: false };
+      flushSync();
+      expect(busy(l, 'Role a')).toBeNull();
+      expect(busy(l, 'Role b')).toBeNull();
+    });
+
+    it('stops waiting for a job that claims to have run for an hour', () => {
+      app.job = job({ startedAt: new Date(app.now - 60 * 60_000).toISOString() });
+      const l = list([role('a')]);
+      expect(busy(l, 'Role a')).toBeNull();
+      expect(button(l.row('Role a'), 'Activate')).not.toBeNull();
     });
   });
 });

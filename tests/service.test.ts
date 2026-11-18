@@ -26,6 +26,7 @@ import {
   rescheduleAlarms,
   runPreset,
   runPresetSlot,
+  settleInterruptedJob,
 } from '@/lib/service';
 import { ACCOUNT, active, group, pending, role, snapshot } from './helpers/items';
 
@@ -629,6 +630,37 @@ describe('activateMany', () => {
     expect((await second)[0]).toMatchObject({ key: b.key, status: 'activated' });
     expect(graph.activateGraph.mock.calls.map(([r]) => r.item.key)).toEqual([a.key, b.key]);
   });
+
+  it('names the items and the kind of run in the job', async () => {
+    const a = role('r1');
+    const b = role('r2');
+    await setup({ items: [a, b] });
+    await activateMany([input(a), input(b), input(a)], 'Two roles');
+    expect(await storedJob()).toMatchObject({ label: 'Two roles', total: 2, keys: [a.key, b.key], kind: 'activate', running: false });
+  });
+
+  it('keeps the job running until the list is loaded again', async () => {
+    const item = role('r1');
+    await setup({ items: [item] });
+    const seen: Job[] = [];
+    graph.loadEntra.mockImplementation(async () => {
+      seen.push(await storedJob());
+      return { items: [item], active: [active(item.key)] };
+    });
+    await activateMany([input(item)], 'Role r1');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ running: true, results: [expect.objectContaining({ key: item.key, status: 'activated' })] });
+    expect(await storedJob()).toMatchObject({ id: seen[0].id, running: false });
+  });
+
+  it('ends the job when loading the list afterwards fails', async () => {
+    const item = role('r1');
+    await setup({ items: [item] });
+    graph.loadEntra.mockRejectedValue(new Error('Graph is down.'));
+    graph.loadGroups.mockRejectedValue(new Error('Graph is down.'));
+    expect((await activateMany([input(item)], 'Role r1'))[0].status).toBe('activated');
+    expect(await storedJob()).toMatchObject({ running: false, results: [expect.objectContaining({ status: 'activated' })] });
+  });
 });
 
 describe('activation outcomes', () => {
@@ -1066,6 +1098,43 @@ describe('reactivate', () => {
     expect(list()).toEqual([expect.objectContaining({ title: 'Reactivate Role r1', message: `Failed: ${message}` })]);
   });
 
+  it('shows the reactivation as a running job from the start, before the activation ends', async () => {
+    const item = role('r1');
+    await setup({ items: [item], active: [active(item.key)] });
+    let seen: Job | undefined;
+    graph.deactivateGraph.mockImplementation(async () => {
+      seen = await storedJob();
+    });
+
+    await reactivate(item.key);
+
+    expect(seen).toMatchObject({ label: 'Reactivate Role r1', running: true, total: 1, keys: [item.key], kind: 'reactivate', results: [] });
+    expect(await storedJob()).toMatchObject({
+      id: seen!.id,
+      startedAt: seen!.startedAt,
+      label: 'Reactivate Role r1',
+      running: false,
+      kind: 'reactivate',
+      results: [expect.objectContaining({ key: item.key, status: 'activated' })],
+    });
+  });
+
+  it('ends the job with the reason when the reactivation stops early', async () => {
+    const item = role('r1', {}, { mfa: true });
+    await setup({ items: [item], active: [active(item.key)] });
+    auth.getToken.mockRejectedValueOnce(new Error('Sign-in was cancelled.'));
+
+    await expect(reactivate(item.key)).rejects.toThrow('Sign-in was cancelled.');
+
+    expect(await storedJob()).toMatchObject({
+      label: 'Reactivate Role r1',
+      running: false,
+      keys: [item.key],
+      kind: 'reactivate',
+      results: [{ key: item.key, name: 'Role r1', status: 'failed', message: 'Sign-in was cancelled.' }],
+    });
+  });
+
   it('fails for an item it does not know, and the queue keeps going', async () => {
     const item = role('r1');
     await setup({ items: [item] });
@@ -1075,6 +1144,86 @@ describe('reactivate', () => {
     expect(list().at(-1)).toMatchObject({ title: 'Reactivate activation', message: 'Failed: Item or account not found. Refresh and try again.' });
 
     expect((await activateMany([input(item)], 'Role r1'))[0].status).toBe('activated');
+  });
+});
+
+describe('settleInterruptedJob', () => {
+  const STOPPED = 'Stopped before it finished. Refresh to see what is active.';
+  const job = (overrides: Partial<Job> = {}): Job => ({
+    id: 'old',
+    label: 'Two roles',
+    running: true,
+    startedAt: new Date(Date.now() - 60_000).toISOString(),
+    total: 2,
+    keys: ['entra:r1:/', 'entra:r2:/'],
+    kind: 'activate',
+    results: [],
+    ...overrides,
+  });
+
+  it('closes a job an earlier service worker left running, failing the items without a result', async () => {
+    await setup({ items: [role('r1'), role('r2')] });
+    const done = { key: 'entra:r1:/', name: 'Role r1', status: 'activated' as const };
+    const old = job({ results: [done] });
+    await fakeBrowser.storage.local.set({ job: old });
+
+    await settleInterruptedJob();
+
+    expect(await storedJob()).toEqual({
+      ...old,
+      running: false,
+      results: [done, { key: 'entra:r2:/', name: 'Role r2', status: 'failed', message: STOPPED }],
+    });
+  });
+
+  it('names an item it no longer knows by its key, and closes jobs saved without keys', async () => {
+    await setup();
+    await fakeBrowser.storage.local.set({ job: job({ keys: ['entra:gone:/'] }) });
+    await settleInterruptedJob();
+    expect((await storedJob()).results).toEqual([{ key: 'entra:gone:/', name: 'entra:gone:/', status: 'failed', message: STOPPED }]);
+
+    await fakeBrowser.storage.local.set({ job: job({ keys: undefined }) });
+    await settleInterruptedJob();
+    expect(await storedJob()).toMatchObject({ running: false, results: [] });
+  });
+
+  it('leaves a finished job, or no job at all, alone', async () => {
+    const set = vi.spyOn(fakeBrowser.storage.local, 'set');
+    await settleInterruptedJob();
+    expect(set).not.toHaveBeenCalled();
+    expect(await storedJob()).toBeUndefined();
+
+    const finished = job({ running: false });
+    await fakeBrowser.storage.local.set({ job: finished });
+    set.mockClear();
+    await settleInterruptedJob();
+    expect(set).not.toHaveBeenCalled();
+    expect(await storedJob()).toEqual(finished);
+  });
+
+  it('leaves alone a job that starts while it reads the stored one', async () => {
+    const item = role('r1');
+    await setup({ items: [item] });
+    await fakeBrowser.storage.local.set({ job: job() });
+    const read = deferred<void>();
+    const get = fakeBrowser.storage.local.get.bind(fakeBrowser.storage.local);
+    vi.spyOn(fakeBrowser.storage.local, 'get').mockImplementationOnce((async (keys: never) => {
+      await read.promise;
+      return get(keys);
+    }) as never);
+    const gate = deferred<{ id: string; status: string }>();
+    graph.activateGraph.mockImplementationOnce(() => gate.promise);
+
+    const settling = settleInterruptedJob();
+    const run = activateMany([input(item)], 'Role r1');
+    await vi.waitFor(() => expect(graph.activateGraph).toHaveBeenCalled());
+    read.resolve();
+    await settling;
+
+    expect(await storedJob()).toMatchObject({ label: 'Role r1', running: true, results: [] });
+    gate.resolve({ id: 'request-1', status: 'Provisioned' });
+    expect((await run)[0].status).toBe('activated');
+    expect(await storedJob()).toMatchObject({ label: 'Role r1', running: false });
   });
 });
 

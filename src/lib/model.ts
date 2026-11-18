@@ -80,6 +80,10 @@ export interface Job {
   running: boolean;
   startedAt: string;
   total: number;
+  /** Items in the run, so the list can show which ones are still being worked on. Missing in jobs saved by older versions. */
+  keys?: string[];
+  /** A reactivation ends the running activation first. */
+  kind?: 'activate' | 'reactivate';
   results: ActivationResult[];
 }
 

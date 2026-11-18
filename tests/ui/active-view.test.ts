@@ -63,11 +63,22 @@ describe('ActiveView', () => {
       expect(app.toast).toEqual({ text: 'Request cancelled.', error: false });
     });
 
-    it('blocks Cancel while busy', () => {
-      const v = view([role('a')], [pending('entra:a:/')]);
-      app.pending = 1;
-      flushSync();
-      expect(button(v.row('Role a'), 'Cancel')?.disabled).toBe(true);
+    it('shows a spinner in place of Cancel until the request is cancelled', async () => {
+      let finish!: () => void;
+      fakeBackground({ cancel: () => new Promise<void>((resolve) => (finish = resolve)) });
+      const v = view([role('a'), role('b')], [pending('entra:a:/'), pending('entra:b:/')]);
+      click(button(v.row('Role a'), 'Cancel'));
+      await settle();
+      const badge = v.row('Role a').querySelector('.badge.busy');
+      expect(badge?.textContent).toBe('Cancelling...');
+      expect(badge?.getAttribute('role')).toBe('status');
+      expect(badge?.querySelector('.spinner')).not.toBeNull();
+      expect(button(v.row('Role a'), 'Cancel')).toBeNull();
+      expect(button(v.row('Role b'), 'Cancel')?.disabled).toBe(false);
+      finish();
+      await settle();
+      expect(v.row('Role a').querySelector('.badge.busy')).toBeNull();
+      expect(button(v.row('Role a'), 'Cancel')).not.toBeNull();
     });
   });
 
@@ -131,21 +142,53 @@ describe('ActiveView', () => {
       expect(button(r, 'Reactivate')?.title).toBe('PIM allows reactivating 5 minutes after activation');
       expect(button(r, 'Deactivate')?.disabled).toBe(true);
       expect(button(r, 'Deactivate')?.title).toBe('PIM allows deactivation 5 minutes after activation');
+      expect(r.querySelector('.badge.wait')?.textContent?.trim()).toBe('ready in 2m');
       app.now += 2 * 60_000 - 1;
       flushSync();
       expect(button(r, 'Deactivate')?.disabled).toBe(true);
+      expect(r.querySelector('.badge.wait')?.textContent?.trim()).toBe('ready in 1m');
       app.now += 1;
       flushSync();
       expect(button(r, 'Deactivate')?.disabled).toBe(false);
       expect(button(r, 'Reactivate')?.disabled).toBe(false);
+      expect(r.querySelector('.badge.wait')).toBeNull();
     });
 
-    it('blocks both actions while busy', () => {
-      const v = view([role('a')], [active('entra:a:/')]);
-      app.pending = 1;
+    it('shows a spinner in place of the actions while deactivating, and leaves other items alone', async () => {
+      let finish!: () => void;
+      fakeBackground({ deactivate: () => new Promise<void>((resolve) => (finish = resolve)) });
+      const v = view([role('a'), role('b')], [active('entra:a:/'), active('entra:b:/')]);
+      click(button(v.row('Role a'), 'Deactivate'));
+      await settle();
+      expect(v.row('Role a').querySelector('.badge.busy')?.textContent).toBe('Deactivating...');
+      expect(v.row('Role a').querySelector('.badge.ok')).toBeNull();
+      expect(v.row('Role a').querySelectorAll('button')).toHaveLength(0);
+      expect(button(v.row('Role b'), 'Deactivate')?.disabled).toBe(false);
+      expect(button(v.row('Role b'), 'Reactivate')?.disabled).toBe(false);
+      finish();
+      await settle();
+      expect(v.row('Role a').querySelector('.badge.busy')).toBeNull();
+      expect(button(v.row('Role a'), 'Deactivate')?.disabled).toBe(false);
+    });
+
+    it('marks an item the background is still reactivating, also when the view opens later', () => {
+      app.job = {
+        id: 'job-1',
+        label: 'Reactivate Role a',
+        running: true,
+        startedAt: new Date(app.now).toISOString(),
+        total: 1,
+        keys: ['entra:a:/'],
+        kind: 'reactivate',
+        results: [],
+      };
+      const v = view([role('a'), role('b')], [active('entra:a:/'), active('entra:b:/')]);
+      expect(v.row('Role a').querySelector('.badge.busy')?.textContent).toBe('Reactivating...');
+      expect(v.row('Role b').querySelector('.badge.busy')).toBeNull();
+      app.job = { ...app.job, running: false };
       flushSync();
-      expect(button(v.row('Role a'), 'Reactivate')?.disabled).toBe(true);
-      expect(button(v.row('Role a'), 'Deactivate')?.disabled).toBe(true);
+      expect(v.row('Role a').querySelector('.badge.busy')).toBeNull();
+      expect(button(v.row('Role a'), 'Reactivate')).not.toBeNull();
     });
   });
 });

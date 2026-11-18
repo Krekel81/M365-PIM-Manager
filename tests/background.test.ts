@@ -19,6 +19,7 @@ const service = vi.hoisted(() => ({
   rescheduleAlarms: vi.fn(),
   runPreset: vi.fn(),
   runPresetSlot: vi.fn(),
+  settleInterruptedJob: vi.fn(),
 }));
 const auth = vi.hoisted(() => ({ getToken: vi.fn(), signIn: vi.fn(), signOut: vi.fn() }));
 const appWindow = vi.hoisted(() => ({ openAppWindow: vi.fn(), rememberBounds: vi.fn() }));
@@ -272,6 +273,14 @@ describe('other events', () => {
     await fakes().onBoundsChanged.trigger(bounds);
     await settle();
     expect(appWindow.rememberBounds).toHaveBeenCalledWith(bounds);
+  });
+
+  it('closes a job the previous service worker left running, and ignores a failure', async () => {
+    expect(service.settleInterruptedJob).toHaveBeenCalledOnce();
+    service.settleInterruptedJob.mockRejectedValueOnce(new Error('storage failed'));
+    background.main();
+    await settle();
+    expect(service.settleInterruptedJob).toHaveBeenCalledTimes(2);
   });
 
   it('schedules a refresh every 15 minutes on install and on browser start', async () => {

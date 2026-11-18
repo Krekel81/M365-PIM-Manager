@@ -16,6 +16,7 @@ import {
   rescheduleAlarms,
   runPreset,
   runPresetSlot,
+  settleInterruptedJob,
 } from '@/lib/service';
 
 async function diagnose(): Promise<Diagnosis> {
@@ -66,6 +67,9 @@ function handle(request: Request): Promise<unknown> {
 }
 
 export default defineBackground(() => {
+  // A job the previous service worker was running when it stopped will not finish anymore.
+  void settleInterruptedJob().catch(() => undefined);
+
   browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse: (r: unknown) => void) => {
     const request = message as Request;
     if (!request || typeof request !== 'object' || !('type' in request)) return false;

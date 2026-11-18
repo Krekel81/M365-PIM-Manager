@@ -8,6 +8,7 @@
   import PresetsView from './components/PresetsView.svelte';
   import SettingsView from './components/SettingsView.svelte';
   import JobBanner from './components/JobBanner.svelte';
+  import Spinner from './components/Spinner.svelte';
   import type { EligibleItem } from '@/lib/model';
   import { send } from '@/lib/messaging';
   import { POPUP_DEFAULT } from '@/lib/popup-size';
@@ -145,10 +146,11 @@
       {#if app.account}
         <button
           class="icon"
-          title="Refresh"
+          title={app.sending('refresh') ? 'Refreshing...' : 'Refresh'}
           aria-label="Refresh"
-          disabled={app.busy}
-          onclick={() => app.call({ type: 'refresh', force: true })}>&#x21bb;</button
+          disabled={app.sending('refresh')}
+          onclick={() => app.call({ type: 'refresh', force: true })}
+          >{#if app.sending('refresh')}<Spinner label="Refreshing" />{:else}&#x21bb;{/if}</button
         >
       {/if}
       {#if mode === 'popup'}
@@ -165,10 +167,12 @@
         onclick={() => (tab = 'settings')}>&#x2699;</button
       >
     </div>
+    <!-- Runs while this window waits for the background, or a job runs there. -->
+    <div class="loading" class:on={app.loading} aria-hidden="true"></div>
   </header>
 
   {#if !app.ready}
-    <p class="muted center">Loading...</p>
+    <p class="muted center"><Spinner /> Loading...</p>
   {:else if !app.account && tab !== 'settings'}
     <section class="signin">
       <h2>Sign in to your tenant</h2>
@@ -176,7 +180,9 @@
         Sign in with the account that holds your PIM eligibilities. The first sign-in may ask an administrator to consent to
         the PIM permissions.
       </p>
-      <button class="primary" disabled={app.busy} onclick={signIn}>Sign in with Microsoft</button>
+      <button class="primary" disabled={app.busy} onclick={signIn}
+        >{#if app.sending('signIn')}<Spinner /> Signing in...{:else}Sign in with Microsoft{/if}</button
+      >
     </section>
   {:else}
     <nav class="tabs">
@@ -218,7 +224,7 @@
           >
         </div>
         {#if !app.snapshot}
-          <p class="muted center">Loading your eligible roles and groups...</p>
+          <p class="muted center"><Spinner /> Loading your eligible roles and groups...</p>
         {:else if visible.length === 0}
           <p class="muted center">
             {#if tab === 'favourites'}

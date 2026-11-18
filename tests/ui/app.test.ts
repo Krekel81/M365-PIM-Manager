@@ -95,6 +95,22 @@ describe('App', () => {
       expect(app.toast).toEqual({ text: 'Signed in.', error: false });
     });
 
+    it('shows a spinner while signing in', async () => {
+      let finish!: (value: Account) => void;
+      fakeBackground({ signIn: () => new Promise<Account>((resolve) => (finish = resolve)) });
+      const a = await open('popup', { account: null, snapshot: null });
+      click(button(a.target, 'Sign in with Microsoft'));
+      await settle();
+      const waiting = button(a.target, 'Signing in...');
+      expect(waiting?.disabled).toBe(true);
+      expect(waiting?.querySelector('.spinner')).not.toBeNull();
+      expect(a.target.querySelector('header .loading')?.classList.contains('on')).toBe(true);
+      finish(ACCOUNT);
+      await settle();
+      expect(button(a.target, 'Signing in...')).toBeNull();
+      expect(a.target.querySelector('header .loading')?.classList.contains('on')).toBe(false);
+    });
+
     it('reaches the settings while signed out', async () => {
       const a = await open('popup', { account: null, snapshot: null });
       click(a.header('Settings'));
@@ -414,15 +430,52 @@ describe('App', () => {
   });
 
   describe('header', () => {
-    it('refreshes on request and blocks it while busy', async () => {
-      const bg = fakeBackground({ refresh: snapshot(ITEMS) });
+    it('refreshes on request and shows a spinner until the list is back', async () => {
+      let finish!: (value: Snapshot) => void;
+      const bg = fakeBackground({ refresh: () => new Promise<Snapshot>((resolve) => (finish = resolve)) });
       const a = await open();
+      const bar = () => a.target.querySelector('header .loading');
+      expect(bar()?.classList.contains('on')).toBe(false);
       click(a.header('Refresh'));
       await settle();
       expect(bg.requests).toEqual([{ type: 'refresh', force: true }]);
-      app.pending = 1;
-      flushSync();
-      expect(a.header('Refresh')?.disabled).toBe(true);
+      const refresh = a.header('Refresh')!;
+      expect(refresh.disabled).toBe(true);
+      expect(refresh.title).toBe('Refreshing...');
+      expect(refresh.querySelector('.spinner')?.getAttribute('aria-label')).toBe('Refreshing');
+      expect(bar()?.classList.contains('on')).toBe(true);
+      finish(snapshot(ITEMS));
+      await settle();
+      expect(a.header('Refresh')?.disabled).toBe(false);
+      expect(a.header('Refresh')?.title).toBe('Refresh');
+      expect(a.header('Refresh')?.querySelector('.spinner')).toBeNull();
+      expect(bar()?.classList.contains('on')).toBe(false);
+    });
+
+    it('runs the loading bar and marks the items while a job runs in the background', async () => {
+      const job: Job = {
+        id: 'job-1',
+        label: 'Role a',
+        running: true,
+        startedAt: new Date().toISOString(),
+        total: 1,
+        keys: ['entra:a:/'],
+        results: [],
+      };
+      const a = await open('popup', { job, favourites: ['entra:a:/', 'entra:b:/'] });
+      const bar = () => a.target.querySelector('header .loading');
+      const busy = () =>
+        [...a.target.querySelectorAll('main li.item')]
+          .filter((r) => r.querySelector('.badge.busy'))
+          .map((r) => r.querySelector('.title')?.textContent);
+      expect(bar()?.classList.contains('on')).toBe(true);
+      expect(busy()).toEqual(['Role a']);
+      await fakeBrowser.storage.local.set({
+        job: { ...job, running: false, results: [{ key: 'entra:a:/', name: 'Role a', status: 'activated' }] },
+      });
+      await settle();
+      expect(bar()?.classList.contains('on')).toBe(false);
+      expect(busy()).toEqual([]);
     });
 
     it('shows the buttons that fit each mode', async () => {
