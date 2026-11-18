@@ -11,7 +11,7 @@
   import type { EligibleItem } from '@/lib/model';
   import { POPUP_DEFAULT } from '@/lib/popup-size';
 
-  let { mode }: { mode: 'popup' | 'sidepanel' } = $props();
+  let { mode }: { mode: 'popup' | 'sidepanel' | 'window' } = $props();
 
   type Tab = 'favourites' | 'all' | 'roles' | 'groups' | 'active' | 'presets' | 'settings';
   const listTabs: { id: Tab; label: string }[] = [
@@ -51,6 +51,11 @@
     if (windowId === undefined) return;
     // Must run synchronously inside the click, or the browser rejects it as not user initiated.
     void browser.sidePanel.open({ windowId }).then(() => window.close());
+  }
+
+  async function openWindow() {
+    await app.call({ type: 'openWindow' });
+    if (mode === 'popup') window.close();
   }
 
   function quick(keys: string[], label: string) {
@@ -101,7 +106,7 @@
 
 <div
   class="app"
-  class:sidepanel={mode === 'sidepanel'}
+  class:full={mode !== 'popup'}
   style:width={mode === 'popup' ? `${app.popupSize.width}px` : undefined}
   style:height={mode === 'popup' ? `${app.popupSize.height}px` : undefined}
 >
@@ -122,6 +127,9 @@
       {/if}
       {#if mode === 'popup'}
         <button class="icon" title="Open in side panel" aria-label="Open in side panel" onclick={openSidePanel}>&#x25eb;</button>
+      {/if}
+      {#if mode !== 'window'}
+        <button class="icon" title="Open in a resizable window" aria-label="Open in window" onclick={openWindow}>&#x29c9;</button>
       {/if}
       <button
         class="icon"

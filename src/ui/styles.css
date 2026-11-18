@@ -88,10 +88,10 @@ body {
   opacity: 1;
 }
 
-.app.sidepanel {
+/* Side panel and app window fill their viewport; the list scrolls and the footer stays in view. */
+.app.full {
   width: 100%;
-  height: auto;
-  min-height: 100vh;
+  height: 100vh;
 }
 
 header {

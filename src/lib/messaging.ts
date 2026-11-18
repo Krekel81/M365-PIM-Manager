@@ -12,7 +12,8 @@ export type Request =
   | { type: 'cancel'; key: string }
   | { type: 'reactivate'; key: string }
   | { type: 'runPreset'; id: string }
-  | { type: 'diagnose' };
+  | { type: 'diagnose' }
+  | { type: 'openWindow' };
 
 export interface Responses {
   signIn: Account;
@@ -25,6 +26,7 @@ export interface Responses {
   reactivate: ActivationResult[];
   runPreset: ActivationResult[];
   diagnose: Diagnosis;
+  openWindow: void;
 }
 
 export interface Diagnosis {

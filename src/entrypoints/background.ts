@@ -2,6 +2,7 @@ import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { getToken, signIn, signOut } from '@/lib/auth/tokens';
 import { envelope, type Diagnosis, type Request } from '@/lib/messaging';
+import { openAppWindow, rememberBounds } from '@/lib/app-window';
 import {
   activateMany,
   buildInputs,
@@ -48,6 +49,8 @@ function handle(request: Request): Promise<unknown> {
       return runPreset(request.id);
     case 'diagnose':
       return diagnose();
+    case 'openWindow':
+      return openAppWindow();
   }
 }
 
@@ -87,6 +90,8 @@ export default defineBackground(() => {
     const key = id.slice('expiry|'.length);
     void reactivate(key).catch((e) => notify(`reactivate-error|${key}`, 'Reactivate failed', String(e?.message ?? e)));
   });
+
+  browser.windows.onBoundsChanged.addListener((win) => void rememberBounds(win).catch(() => undefined));
 
   browser.runtime.onInstalled.addListener(() => {
     browser.alarms.create('refresh', { periodInMinutes: 15 });
