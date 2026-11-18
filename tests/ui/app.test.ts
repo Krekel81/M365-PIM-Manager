@@ -430,6 +430,15 @@ describe('App', () => {
   });
 
   describe('header', () => {
+    it('carries the extension name in every mode, signed in or not', async () => {
+      const brand = (a: { target: HTMLElement }) => text(a.target.querySelector('header .brand')!);
+      expect(brand(await open('popup'))).toBe('M365 PIM Manager');
+      cleanup();
+      expect(brand(await open('sidepanel', { account: null, snapshot: null }))).toBe('M365 PIM Manager');
+      cleanup();
+      expect(brand(await open('tab'))).toBe('M365 PIM Manager');
+    });
+
     it('refreshes on request and shows a spinner until the list is back', async () => {
       let finish!: (value: Snapshot) => void;
       const bg = fakeBackground({ refresh: () => new Promise<Snapshot>((resolve) => (finish = resolve)) });

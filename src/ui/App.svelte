@@ -141,7 +141,7 @@
   <header>
     <div class="brand">
       <img src="/icon/32.png" alt="" width="20" height="20" />
-      <strong>PIM Manager</strong>
+      <strong>M365 PIM Manager</strong>
     </div>
     <div class="header-actions">
       {#if app.account}
