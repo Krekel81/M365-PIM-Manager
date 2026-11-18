@@ -94,7 +94,7 @@ export async function getAccount(): Promise<Account | null> {
 
 async function tenantFor(s: Settings): Promise<string> {
   const account = await getAccount();
-  return account?.tenantId ?? s.tenant;
+  return account?.tenantId || s.tenant;
 }
 
 async function readCache(): Promise<Record<string, CachedToken>> {

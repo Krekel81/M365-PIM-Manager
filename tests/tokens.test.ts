@@ -311,6 +311,49 @@ describe('signIn', () => {
     expect(local.account).toMatchObject({ oid: 'oid-1' });
   });
 
+  it('signs in and refreshes with an own app registration in its tenant', async () => {
+    const own = {
+      tenant: 'contoso.onmicrosoft.com',
+      graphClientId: '6f1b8a52-93d4-4c7e-b0a1-5d2e9c3f7a48',
+      graphRedirectUri: 'https://login.microsoftonline.com/organizations/oauth2/nativeclient',
+    };
+    await fakeBrowser.storage.sync.set({ settings: { ...DEFAULT_SETTINGS, ...own } });
+    fetchMock.mockImplementation(async () => tokenResponse());
+    await signIn();
+    expect(mocks.authorize).toHaveBeenCalledWith(
+      expect.objectContaining({ tenant: own.tenant, clientId: own.graphClientId, redirectUri: own.graphRedirectUri, scopes: PIM_SCOPES }),
+    );
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/token');
+    expect(form(0)).toMatchObject({ client_id: own.graphClientId, redirect_uri: own.graphRedirectUri, grant_type: 'authorization_code' });
+
+    // Later tokens come from the tenant of the account, with the same client.
+    await getToken({ forceRefresh: true });
+    expect(String(fetchMock.mock.calls[1][0])).toBe('https://login.microsoftonline.com/tenant-1/oauth2/v2.0/token');
+    expect(form(1)).toMatchObject({ client_id: own.graphClientId, grant_type: 'refresh_token' });
+  });
+
+  it('never puts stored sign-in values that are not valid into a sign-in', async () => {
+    await fakeBrowser.storage.sync.set({
+      settings: { ...DEFAULT_SETTINGS, tenant: 'evil.example/x?', graphClientId: 'not-a-guid', graphRedirectUri: 'https://evil.example/callback' },
+    });
+    fetchMock.mockResolvedValueOnce(tokenResponse());
+    await signIn();
+    expect(mocks.authorize).toHaveBeenCalledWith(
+      expect.objectContaining({ tenant: 'organizations', clientId: GRAPH_POWERSHELL_CLIENT_ID, redirectUri: NATIVE_CLIENT_REDIRECT }),
+    );
+    expect(String(fetchMock.mock.calls[0][0])).toBe(TOKEN_URL);
+    expect(form(0)).toMatchObject({ client_id: GRAPH_POWERSHELL_CLIENT_ID, redirect_uri: NATIVE_CLIENT_REDIRECT });
+  });
+
+  it('uses the tenant of the settings when the account has none', async () => {
+    await fakeBrowser.storage.sync.set({ settings: { ...DEFAULT_SETTINGS, tenant: 'contoso.com' } });
+    await fakeBrowser.storage.local.set({ account: { oid: 'oid-1', upn: 'a@b.c', name: 'A', tenantId: '' } });
+    mocks.vault.set('rt:graph', 'rt-1');
+    fetchMock.mockResolvedValueOnce(tokenResponse());
+    await getToken();
+    expect(String(fetchMock.mock.calls[0][0])).toBe('https://login.microsoftonline.com/contoso.com/oauth2/v2.0/token');
+  });
+
   it('keeps the data when the same account signs in again', async () => {
     await fakeBrowser.storage.local.set({ account: { ...USER_CLAIMS, upn: 'admin@contoso.com', tenantId: 'tenant-1' }, snapshot: { items: [] } });
     fetchMock.mockResolvedValueOnce(tokenResponse());

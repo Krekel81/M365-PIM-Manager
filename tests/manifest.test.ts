@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ConfigEnv, UserManifest, UserManifestFn } from 'wxt';
+import { GRAPH } from '@/lib/api/http';
+import { TOKEN_URL_FILTER } from '@/lib/auth/origin-rule';
+import { NATIVE_CLIENT_REDIRECT } from '@/lib/settings';
 import config, { extensionPagesCsp } from '../wxt.config';
 
 function manifest(command: ConfigEnv['command'] = 'build'): UserManifest {
@@ -65,6 +68,18 @@ describe('manifest', () => {
       expect(command?.suggested_key).toEqual(slot <= 3 ? { default: `Alt+Shift+${slot}` } : undefined);
     }
     expect(Object.keys(commands)).toHaveLength(11);
+  });
+
+  it('can reach and read every Microsoft URL the code uses', () => {
+    const m = manifest();
+    const connect = directives(pagesCsp())['connect-src'];
+    // A host permission such as https://graph.microsoft.com/* covers every path on that origin.
+    const covered = (url: string) => (m.host_permissions ?? []).some((p) => url.startsWith(p.replace(/\*$/, '')));
+    const tokenEndpoint = TOKEN_URL_FILTER.replace(/^\|/, '').replace(/\|$/, '').replace('*', 'organizations');
+    for (const url of [`${GRAPH}/me`, tokenEndpoint, NATIVE_CLIENT_REDIRECT]) {
+      expect(covered(url)).toBe(true);
+      expect(connect).toContain(new URL(url).origin);
+    }
   });
 
   it('builds the same manifest for both browsers', () => {
