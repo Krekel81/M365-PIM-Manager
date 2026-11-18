@@ -155,7 +155,9 @@ describe('messages', () => {
 
   it('shows a test notification, or explains why it cannot', async () => {
     expect(await send({ type: 'testNotification' })).toEqual({ ok: true, value: undefined });
-    expect(fakeBrowser.notifications.getAllCreateOptions().test).toMatchObject({ title: 'M365 PIM Manager' });
+    const ids = Object.keys(fakeBrowser.notifications.getAllCreateOptions());
+    expect(ids).toEqual([expect.stringMatching(/^test\|\d+$/)]);
+    expect(fakeBrowser.notifications.getAllCreateOptions()[ids[0]]).toMatchObject({ title: 'M365 PIM Manager' });
 
     fakes().getPermissionLevel.mockResolvedValueOnce('denied');
     expect(await send({ type: 'testNotification' })).toEqual({
@@ -237,8 +239,8 @@ describe('notification clicks', () => {
 
   it('only closes the test notification', async () => {
     const clear = vi.spyOn(fakeBrowser.notifications, 'clear');
-    await fakeBrowser.notifications.onClicked.trigger('test');
-    expect(clear).toHaveBeenCalledWith('test');
+    await fakeBrowser.notifications.onClicked.trigger('test|1000');
+    expect(clear).toHaveBeenCalledWith('test|1000');
     expect(appWindow.openAppWindow).not.toHaveBeenCalled();
   });
 

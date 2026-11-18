@@ -3,7 +3,7 @@ import { defineBackground } from 'wxt/utils/define-background';
 import { getToken, signIn, signOut } from '@/lib/auth/tokens';
 import { envelope, type Diagnosis, type Request } from '@/lib/messaging';
 import { openAppWindow, rememberBounds } from '@/lib/app-window';
-import { notify, sendTestNotification, TEST_NOTIFICATION_ID } from '@/lib/notifications';
+import { isTestNotification, notify, sendTestNotification } from '@/lib/notifications';
 import {
   activateMany,
   buildInputs,
@@ -91,7 +91,7 @@ export default defineBackground(() => {
 
   browser.notifications.onClicked.addListener((id) => {
     void browser.notifications.clear(id);
-    if (id !== TEST_NOTIFICATION_ID) void openAppWindow().catch(() => undefined);
+    if (!isTestNotification(id)) void openAppWindow().catch(() => undefined);
   });
 
   browser.notifications.onButtonClicked.addListener((id, index) => {

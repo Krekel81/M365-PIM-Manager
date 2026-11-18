@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { formatClock } from '@/lib/format';
 import type { ActivationResult } from '@/lib/model';
 import {
   approvedMessage,
   expiryMessage,
+  isTestNotification,
   jobNotificationId,
   listNames,
   notify,
@@ -12,9 +13,12 @@ import {
   resultMessage,
   sendTestNotification,
   startMessage,
-  TEST_NOTIFICATION_ID,
 } from '@/lib/notifications';
 import { fakes } from './helpers/fake-apis';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const now = new Date(2026, 10, 18, 9, 0).getTime();
 const end = new Date(now + 8 * 3_600_000).toISOString();
@@ -68,11 +72,40 @@ describe('notify', () => {
 
 describe('sendTestNotification', () => {
   it('shows the test notification', async () => {
-    await sendTestNotification();
-    expect(fakeBrowser.notifications.getAllCreateOptions()[TEST_NOTIFICATION_ID]).toMatchObject({
+    await sendTestNotification(1000);
+    expect(fakeBrowser.notifications.getAllCreateOptions()['test|1000']).toMatchObject({
       title: 'M365 PIM Manager',
       message: expect.stringContaining('Notifications work.'),
     });
+  });
+
+  it('uses a new id every time, so the browser shows it again instead of updating the old one', async () => {
+    const create = vi.spyOn(fakeBrowser.notifications, 'create');
+    await sendTestNotification(1000);
+    await sendTestNotification(2000);
+    expect(create.mock.calls.map((call) => call[0])).toEqual(['test|1000', 'test|2000']);
+  });
+
+  it('clears earlier test notifications but leaves the others alone', async () => {
+    await notify('job|1', 'Activate', 'Active.');
+    await sendTestNotification(1000);
+    await sendTestNotification(2000);
+    expect(Object.keys(fakeBrowser.notifications.getAllCreateOptions()).sort()).toEqual(['job|1', 'test|2000']);
+  });
+
+  it('still shows it when the open notifications cannot be listed or cleared', async () => {
+    await sendTestNotification(1000);
+    vi.spyOn(fakeBrowser.notifications, 'clear').mockRejectedValueOnce(new Error('gone'));
+    await sendTestNotification(2000);
+    vi.spyOn(fakeBrowser.notifications, 'getAll').mockRejectedValueOnce(new Error('unsupported'));
+    await sendTestNotification(3000);
+    expect(fakeBrowser.notifications.getAllCreateOptions()).toHaveProperty(['test|3000']);
+  });
+
+  it('defaults the id to the current time', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(4242);
+    await sendTestNotification();
+    expect(fakeBrowser.notifications.getAllCreateOptions()).toHaveProperty(['test|4242']);
   });
 
   it('explains when notifications are blocked', async () => {
@@ -83,8 +116,8 @@ describe('sendTestNotification', () => {
 
   it('still tries when the permission level cannot be read', async () => {
     fakes().getPermissionLevel.mockRejectedValueOnce(new Error('unsupported'));
-    await sendTestNotification();
-    expect(fakeBrowser.notifications.getAllCreateOptions()).toHaveProperty(TEST_NOTIFICATION_ID);
+    await sendTestNotification(1000);
+    expect(fakeBrowser.notifications.getAllCreateOptions()).toHaveProperty(['test|1000']);
   });
 
   it('fails when the browser does not show it', async () => {
@@ -92,6 +125,11 @@ describe('sendTestNotification', () => {
     vi.spyOn(fakeBrowser.notifications, 'create').mockRejectedValueOnce(new Error('nope'));
     await expect(sendTestNotification()).rejects.toThrow('The browser did not show the notification.');
     warn.mockRestore();
+  });
+
+  it('recognises test notification ids', () => {
+    expect(isTestNotification('test|1000')).toBe(true);
+    for (const id of ['job|1', 'expiry|entra:r1:/', 'approved|test|1', 'slot|1', 'tests']) expect(isTestNotification(id)).toBe(false);
   });
 });
 

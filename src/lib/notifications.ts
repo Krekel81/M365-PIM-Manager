@@ -35,16 +35,28 @@ export async function notify(id: string, title: string, message: string, opts: N
   }
 }
 
-export const TEST_NOTIFICATION_ID = 'test';
+const TEST_PREFIX = 'test|';
 
-/** Shows a sample notification. Fails when notifications are blocked for the extension. */
-export async function sendTestNotification(): Promise<void> {
+export function isTestNotification(id: string): boolean {
+  return id.startsWith(TEST_PREFIX);
+}
+
+/**
+ * Shows a sample notification. Fails when notifications are blocked for the extension.
+ *
+ * Every test gets a new id. With a fixed id, a second test only updated the first one, which
+ * Windows keeps in its notification center, so nothing appeared on screen.
+ */
+export async function sendTestNotification(now = Date.now()): Promise<void> {
   const level = await browser.notifications.getPermissionLevel().catch(() => 'granted');
   if (level === 'denied') {
     throw new Error('Notifications are blocked for this extension. Allow them in the browser settings and try again.');
   }
+  // Earlier tests would otherwise pile up in the notification center.
+  const open = await browser.notifications.getAll().catch(() => ({}));
+  await Promise.all(Object.keys(open).filter(isTestNotification).map((id) => browser.notifications.clear(id).catch(() => false)));
   const shown = await notify(
-    TEST_NOTIFICATION_ID,
+    `${TEST_PREFIX}${now}`,
     'M365 PIM Manager',
     'Notifications work. You get one like this when an activation starts and when it finishes.',
   );
