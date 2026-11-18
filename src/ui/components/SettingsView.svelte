@@ -5,7 +5,7 @@
   import { buildJustification } from '@/lib/template';
   import { POPUP_DEFAULT, POPUP_MAX, POPUP_MIN } from '@/lib/popup-size';
   import { app } from '../state.svelte';
-  import { shortcutsUrl } from '../format';
+  import { notificationHint, shortcutsUrl } from '../format';
 
   let form = $state<Settings>({ ...app.sync.settings });
   let diagnosis = $state<Diagnosis | null>(null);
@@ -27,10 +27,13 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    const tenantChanged = form.tenant !== app.sync.settings.tenant;
+    const tenantBefore = app.sync.settings.tenant;
     await app.save('settings', { ...$state.snapshot(form) });
+    // Show what was stored, for example the default again for an emptied number field.
+    form = { ...app.sync.settings };
     app.flash('Settings saved.');
-    if (tenantChanged && app.account) app.flash('Tenant changed. Sign out and sign in again to use it.');
+    // Compare the stored values, so a stray space around the same tenant does not count as a change.
+    if (app.account && app.sync.settings.tenant !== tenantBefore) app.flash('Tenant changed. Sign out and sign in again to use it.');
   }
 
   async function diagnose() {
@@ -102,17 +105,32 @@
       <input type="number" min="0" max="1440" step="15" bind:value={form.defaultDurationMinutes} />
       <small class="muted">0 uses the policy maximum. Always capped at the policy maximum.</small>
     </label>
-    <label>
-      Remind before expiry (minutes)
-      <input type="number" min="0" max="120" bind:value={form.notifyBeforeMinutes} />
-      <small class="muted">Shows a notification with a Reactivate button. 0 turns it off.</small>
-    </label>
     <div class="row">
       <button type="button" onclick={() => browser.tabs.create({ url: shortcutsUrl() })}>Keyboard shortcuts</button>
       <button type="button" onclick={() => app.save('order', []).then(() => app.flash('Order reset to privilege ranking.'))}
         >Reset custom order</button
       >
     </div>
+  </section>
+
+  <section>
+    <h3>Notifications</h3>
+    <label class="inline">
+      <input type="checkbox" bind:checked={form.notifyOnActivation} />
+      Notify when an activation starts and finishes
+    </label>
+    <small class="muted">Handy with keyboard shortcuts. A failed activation always shows a notification.</small>
+    <label>
+      Remind before expiry (minutes)
+      <input type="number" min="0" max="120" bind:value={form.notifyBeforeMinutes} />
+      <small class="muted">Shows a notification with a Reactivate button. 0 turns it off.</small>
+    </label>
+    <div class="row">
+      <button type="button" onclick={() => app.call({ type: 'testNotification' }, { success: 'Test notification sent.' })}
+        >Send test notification</button
+      >
+    </div>
+    <small class="muted">{notificationHint()}</small>
   </section>
 
   <section>

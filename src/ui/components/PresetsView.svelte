@@ -7,6 +7,8 @@
   let { selected, onrun }: { selected: string[]; onrun: () => void } = $props();
 
   let editing = $state<Preset | null>(null);
+  /** Keys of the edited preset that are no longer eligible, listed so they can be removed. */
+  let stale = $state<string[]>([]);
   let shortcuts = $state<Record<string, string>>({});
 
   $effect(() => {
@@ -21,6 +23,12 @@
 
   function newPreset() {
     editing = { id: crypto.randomUUID(), name: '', itemKeys: [...selected], slot: null, template: '' };
+    stale = [];
+  }
+
+  function edit(p: Preset) {
+    editing = { ...p, itemKeys: [...p.itemKeys] };
+    stale = p.itemKeys.filter((k) => !app.items.some((i) => i.key === k));
   }
 
   function usedSlots(except: string): Set<number> {
@@ -28,7 +36,7 @@
   }
 
   async function save() {
-    if (!editing || !editing.name.trim()) return;
+    if (!editing || !editing.name.trim() || editing.itemKeys.length === 0) return;
     const p = { ...$state.snapshot(editing), name: editing.name.trim() };
     const list = app.sync.presets.filter((x) => x.id !== p.id);
     const idx = app.sync.presets.findIndex((x) => x.id === p.id);
@@ -88,6 +96,14 @@
             </label>
           </li>
         {/each}
+        {#each stale as key (key)}
+          <li>
+            <label class="inline" title={key}>
+              <input type="checkbox" checked={editing.itemKeys.includes(key)} onchange={() => toggleItem(key)} />
+              No longer eligible <small class="muted">{key}</small>
+            </label>
+          </li>
+        {/each}
       </ul>
     </fieldset>
     <div class="dialog-actions">
@@ -117,7 +133,7 @@
           </div>
           <div class="state">
             <button class="primary small" disabled={app.busy} onclick={() => run(p)}>Auto-elevate</button>
-            <button class="small" onclick={() => (editing = { ...p, itemKeys: [...p.itemKeys] })}>Edit</button>
+            <button class="small" onclick={() => edit(p)}>Edit</button>
             <button class="icon small danger" aria-label="Delete preset" onclick={() => remove(p.id)}>&#x1f5d1;</button>
           </div>
         </li>

@@ -38,10 +38,14 @@ export function renderTemplate(template: string, ctx: TemplateContext): string {
  * never cut off; the text is shortened instead, so the marker always survives.
  */
 export function withMarker(text: string, marker: string, position: 'prefix' | 'suffix'): string {
-  const body = text.trim();
+  let body = text.trim();
   const mark = marker.trim();
   if (!mark) return body.slice(0, JUSTIFICATION_MAX);
-  if (body.includes(mark)) return body.slice(0, JUSTIFICATION_MAX);
+  if (body.includes(mark)) {
+    if (body.length <= JUSTIFICATION_MAX) return body;
+    // Too long: cutting the end could drop the marker, so take it out and add it again below.
+    body = body.split(mark).join(' ').replace(/\s+/g, ' ').trim();
+  }
   const room = Math.max(0, JUSTIFICATION_MAX - mark.length - 1);
   const short = body.slice(0, room).trim();
   if (!short) return mark.slice(0, JUSTIFICATION_MAX);

@@ -24,26 +24,55 @@ function absolute(url: string): string {
   return url.startsWith('https://') ? url : `${GRAPH}${url}`;
 }
 
-/** Calls Microsoft Graph with a bearer token. Retries once with a fresh token on 401. */
+const THROTTLE_RETRIES = 2;
+
+/** How long to wait before retrying a throttled request: the Retry-After seconds, 2 by default, at most 10. */
+export function retryDelayMs(retryAfter: string | null): number {
+  const seconds = Number(retryAfter);
+  return Math.min(Number.isFinite(seconds) && seconds > 0 ? seconds : 2, 10) * 1000;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Calls Microsoft Graph with a bearer token. Retries once with a fresh token on 401, and up to
+ * twice when Graph throttles (429, or 503 for reads, which change nothing when repeated).
+ */
 export async function api<T = unknown>(url: string, opts: RequestOptions = {}): Promise<T> {
   const full = absolute(url);
-  for (let attempt = 0; ; attempt++) {
-    const token = await getToken({ ...opts, forceRefresh: attempt > 0 || opts.forceRefresh });
+  const method = opts.method ?? 'GET';
+  let renewed = false;
+  let forceRefresh = !!opts.forceRefresh;
+  for (let throttled = 0; ; ) {
+    const token = await getToken({ ...opts, forceRefresh });
+    forceRefresh = !!opts.forceRefresh;
     const res = await fetch(full, {
-      method: opts.method ?? 'GET',
+      method,
       headers: {
         Authorization: `Bearer ${token}`,
         ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
-    if (res.status === 401 && attempt === 0 && !res.headers.get('www-authenticate')?.includes('claims=')) continue;
+    if (res.status === 401 && !renewed && !res.headers.get('www-authenticate')?.includes('claims=')) {
+      renewed = true;
+      forceRefresh = true;
+      continue;
+    }
+    if ((res.status === 429 || (res.status === 503 && method === 'GET')) && throttled < THROTTLE_RETRIES) {
+      throttled++;
+      await sleep(retryDelayMs(res.headers.get('retry-after')));
+      continue;
+    }
     if (res.status === 204) return undefined as T;
     const text = await res.text();
     const json = text ? safeJson(text) : undefined;
     if (!res.ok) {
       const err = (json as { error?: { code?: string; message?: string } } | undefined)?.error;
-      throw new ApiError(res.status, err?.code ?? '', err?.message ?? text.slice(0, 300), res.headers.get('www-authenticate'));
+      // A Graph error object without a message falls back to its code, not to the raw JSON.
+      const detail = err && typeof err === 'object' ? err : undefined;
+      const message = detail ? (detail.message ?? '') : text.slice(0, 300);
+      throw new ApiError(res.status, detail?.code ?? '', message, res.headers.get('www-authenticate'));
     }
     return json as T;
   }

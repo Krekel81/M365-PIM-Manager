@@ -11,6 +11,7 @@
   interface Row {
     item: EligibleItem;
     duration: number;
+    options: number[];
     override: boolean;
     justification: string;
     ticket: string;
@@ -21,35 +22,48 @@
   let justification = $state(app.sync.settings.template);
   let ticket = $state('');
   let rows = $state<Row[]>(
-    items.map((item) => ({
-      item,
-      duration: defaultDuration(item, app.sync),
-      override: false,
-      justification: '',
-      ticket: '',
-      remember: false,
-    })),
+    items.map((item) => {
+      const duration = defaultDuration(item, app.sync);
+      return {
+        item,
+        duration,
+        options: durationOptions(item.requirements.maxDurationMinutes, duration),
+        override: false,
+        justification: '',
+        ticket: '',
+        remember: false,
+      };
+    }),
   );
 
   const needsTicket = $derived(rows.some((r) => r.item.requirements.ticket));
   const settings = $derived(app.sync.settings);
 
-  function render(row: Row): string {
-    const text = row.override && row.justification.trim() ? row.justification : justification;
-    const t = row.override && row.ticket ? row.ticket : ticket;
-    return buildJustification(text, { item: row.item, account: app.account, ticket: t }, settings.marker, settings.markerPosition);
+  /** The item's own ticket when it has one, otherwise the shared ticket. Blank counts as none. */
+  function ticketFor(row: Row): string {
+    return ((row.override && row.ticket.trim()) || ticket).trim();
   }
 
-  const missing = $derived(
-    rows
-      .filter((r) => r.item.requirements.ticket && !(r.override && r.ticket ? r.ticket : ticket).trim())
-      .map((r) => r.item.name),
-  );
+  function render(row: Row): string {
+    const text = row.override && row.justification.trim() ? row.justification : justification;
+    return buildJustification(text, { item: row.item, account: app.account, ticket: ticketFor(row) }, settings.marker, settings.markerPosition);
+  }
+
+  const missing = $derived(rows.filter((r) => r.item.requirements.ticket && !ticketFor(r)).map((r) => r.item.name));
+
+  /** The marker alone is not a justification. */
+  function hasText(row: Row): boolean {
+    const marker = settings.marker.trim();
+    const text = render(row);
+    return !!(marker ? text.split(marker).join('') : text).trim();
+  }
+
+  const unjustified = $derived(rows.filter((r) => r.item.requirements.justification && !hasText(r)).map((r) => r.item.name));
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     const inputs: ActivationInput[] = rows.map((r) => {
-      const t = (r.override && r.ticket ? r.ticket : ticket).trim();
+      const t = ticketFor(r);
       return {
         key: r.item.key,
         justification: render(r),
@@ -97,7 +111,7 @@
           </div>
           <div class="row-controls">
             <select bind:value={row.duration} aria-label="Duration">
-              {#each durationOptions(row.item.requirements.maxDurationMinutes) as d (d)}
+              {#each row.options as d (d)}
                 <option value={d}>{formatMinutes(d)}</option>
               {/each}
             </select>
@@ -118,10 +132,13 @@
     {#if missing.length}
       <p class="notice error">Needs a ticket number: {missing.join(', ')}</p>
     {/if}
+    {#if unjustified.length}
+      <p class="notice error">Needs a justification: {unjustified.join(', ')}</p>
+    {/if}
 
     <div class="dialog-actions">
       <button type="button" onclick={() => onclose(false)}>Cancel</button>
-      <button type="submit" class="primary" disabled={missing.length > 0}>Activate</button>
+      <button type="submit" class="primary" disabled={missing.length > 0 || unjustified.length > 0}>Activate</button>
     </div>
   </form>
 </div>

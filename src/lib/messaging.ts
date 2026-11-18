@@ -13,7 +13,8 @@ export type Request =
   | { type: 'reactivate'; key: string }
   | { type: 'runPreset'; id: string }
   | { type: 'diagnose' }
-  | { type: 'openWindow' };
+  | { type: 'openWindow' }
+  | { type: 'testNotification' };
 
 export interface Responses {
   signIn: Account;
@@ -27,6 +28,7 @@ export interface Responses {
   runPreset: ActivationResult[];
   diagnose: Diagnosis;
   openWindow: void;
+  testNotification: void;
 }
 
 export interface Diagnosis {

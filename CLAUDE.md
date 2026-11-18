@@ -13,19 +13,28 @@ A Manifest V3 browser extension for Chrome and Edge that activates Entra ID PIM 
 - `npm run build` / `npm run build:edge` build to `.output/chrome-mv3` / `.output/edge-mv3`.
 - `npm run zip` / `npm run zip:edge` package a build.
 - `npm run check` type checks TypeScript and Svelte (svelte-check). There is no separate linter.
-- `npm test` runs all unit tests. Run a single file with `npx vitest run tests/policy.test.ts`, or a single test with `npx vitest run -t "parses ISO 8601 durations"`.
+- `npm test` runs all tests. Run one Vitest project with `npx vitest run --project unit` (or `ui`), a single file with `npx vitest run tests/policy.test.ts`, or a single test with `npx vitest run -t "parses ISO 8601 durations"`.
 
 Keep TypeScript on 5.x; svelte-check does not support newer major versions yet.
 
 ## Architecture
 
 - `src/entrypoints/background.ts` is the service worker. It handles messages from the UI, keyboard commands (`preset-1` to `preset-10`), alarms (refresh, approval polling, expiry reminders) and notification buttons. All API work runs here so it survives the popup closing.
-- `src/lib/service.ts` holds the background logic: refresh into a cached `Snapshot`, multi-item activation with step-up and retry, deactivate, reactivate (step-up first, then deactivate and activate for the item's default duration from `duration.ts`), cancel, presets.
-- `src/lib/auth/` does sign-in. `authorize.ts` runs the PKCE code flow in a popup window and catches the redirect via `tabs.onUpdated`. `tokens.ts` redeems and refreshes Microsoft Graph tokens per claims request (MFA or authentication context). `origin-rule.ts` installs a declarativeNetRequest rule that strips the `Origin` header from token requests, which Entra rejects for native clients. `vault.ts` encrypts refresh tokens at rest.
+- `src/lib/service.ts` holds the background logic: refresh into a cached `Snapshot`, multi-item activation with step-up and retry, deactivate, reactivate (step-up first, then deactivate and activate for the item's default duration from `duration.ts`), cancel, presets. Activations run one at a time through a promise chain, and each one is a `Job` mirrored to `storage.local` for the UI banner.
+- `src/lib/notifications.ts` builds the desktop notifications. An activation shows a silent progress notice under the id `job|{jobId}` when it starts (setting `notifyOnActivation`) and replaces it with the result under the same id; failures always notify. It also writes the expiry reminder and approval texts and the test notification. `src/lib/format.ts` holds the duration and clock formatting it shares with the UI.
+- `src/lib/auth/` does sign-in. `authorize.ts` runs the PKCE code flow in a popup window and catches the redirect via `tabs.onUpdated`. `tokens.ts` redeems and refreshes Microsoft Graph tokens per claims request (MFA or authentication context), sharing one in-flight request per key. `origin-rule.ts` installs a declarativeNetRequest rule that strips the `Origin` header from token requests, which Entra rejects for native clients; `tokens.ts` installs it once and concurrent requests wait for that same install. `vault.ts` encrypts refresh tokens at rest and queues its writes so they land in order.
 - `src/lib/api/` talks to Microsoft Graph (`graph.ts`, Entra roles and groups). `http.ts` adds tokens, paging and `$batch`. `policy.ts` parses PIM policy rules and classifies activation errors into requirements to learn.
 - `src/lib/sorting.ts` ranks items by privilege and applies the user's drag order. `template.ts` renders justifications and adds the marker. `settings.ts` stores synced settings, favourites, order, presets and per-item defaults in `storage.sync`.
 - `src/ui/` is the Svelte UI shared by the popup, side panel and app window (`App.svelte` with a `mode` prop). The app window (`src/entrypoints/app-window/`) is a resizable popup-type window opened by the background via `src/lib/app-window.ts`, which reuses an open one and remembers its bounds through `windows.onBoundsChanged`. The popup size is user adjustable (corner grip and Settings sliders) and stored per device in `storage.local` by `src/lib/popup-size.ts`. `state.svelte.ts` mirrors storage into runes state and sends requests to the background via `src/lib/messaging.ts`.
 - Item keys: `entra:{roleDefinitionId}:{directoryScopeId}`, `group:{groupId}:{accessId}`. Favourites, order, presets and requirement caches use them.
+
+## Tests
+
+- `vitest.config.ts` defines two projects. `unit` runs `tests/*.test.ts` in Node. `ui` runs `tests/ui/` in jsdom with the Svelte plugin and the `browser` resolve condition. `npm run check` type checks the tests too.
+- Both use WXT's `fakeBrowser` in place of `wxt/browser`. `tests/setup.ts` resets it before every test and installs `tests/helpers/fake-apis.ts`, which adds the APIs it lacks (commands, notification permission level, side panel, session rules, platform info, `windows.onBoundsChanged`). Reach them in a test through `fakes()`.
+- Other helpers: `fetch.ts` stubs `fetch` with Graph style responses, `items.ts` builds items, active entries and snapshots, `jwt.ts` makes unsigned tokens, `fake-indexeddb.ts` backs the vault, `ui.ts` has `render`, `settle`, `click`, `setValue` and `fakeBackground` (answers the UI's runtime messages and records them), and `reactive.svelte.ts` gives `$state` boxes for bindable props.
+- `tests/background.test.ts` mocks the service and wraps each mock with `unhandledVisible`, so a rejection the background fails to catch still fails the run.
+- In UI tests, `await settle()` before closing a form. Svelte's `bind:value` reads its getter again after a tick, and that throws once the bound object is gone.
 
 ## Working agreement
 

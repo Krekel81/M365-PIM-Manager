@@ -113,6 +113,10 @@ export interface ActivationResult {
   name: string;
   status: ActivationStatus;
   message?: string;
+  /** Activated only: the duration PIM accepted, which can be shorter than asked for. */
+  durationMinutes?: number;
+  /** Activated only: when the activation ends, ISO string. */
+  endDateTime?: string;
 }
 
 export interface Account {

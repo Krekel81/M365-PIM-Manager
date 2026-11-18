@@ -515,6 +515,15 @@ label.inline {
   font-size: 15px;
 }
 
+.dialog.confirm {
+  max-width: 380px;
+  margin-top: 40px;
+}
+
+.dialog.confirm p {
+  margin: 0 0 4px;
+}
+
 .dialog .rows {
   list-style: none;
   padding: 0;

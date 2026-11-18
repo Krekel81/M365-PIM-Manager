@@ -3,14 +3,17 @@ import { defineBackground } from 'wxt/utils/define-background';
 import { getToken, signIn, signOut } from '@/lib/auth/tokens';
 import { envelope, type Diagnosis, type Request } from '@/lib/messaging';
 import { openAppWindow, rememberBounds } from '@/lib/app-window';
+import { notify, sendTestNotification, TEST_NOTIFICATION_ID } from '@/lib/notifications';
 import {
   activateMany,
   buildInputs,
   cancelRequest,
+  clearActivityAlarms,
   deactivate,
-  notify,
+  notifyExpiry,
   refresh,
   reactivate,
+  rescheduleAlarms,
   runPreset,
   runPresetSlot,
 } from '@/lib/service';
@@ -24,6 +27,10 @@ async function diagnose(): Promise<Diagnosis> {
   }
 }
 
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 function handle(request: Request): Promise<unknown> {
   switch (request.type) {
     case 'signIn':
@@ -32,7 +39,7 @@ function handle(request: Request): Promise<unknown> {
         return account;
       });
     case 'signOut':
-      return signOut();
+      return signOut().then(clearActivityAlarms);
     case 'refresh':
       return refresh(request.force);
     case 'activate':
@@ -51,6 +58,10 @@ function handle(request: Request): Promise<unknown> {
       return diagnose();
     case 'openWindow':
       return openAppWindow();
+    case 'testNotification':
+      return sendTestNotification();
+    default:
+      return Promise.reject(new Error(`Unknown request: ${(request as { type: string }).type}`));
   }
 }
 
@@ -64,7 +75,8 @@ export default defineBackground(() => {
 
   browser.commands.onCommand.addListener((command) => {
     const m = /^preset-(\d+)$/.exec(command);
-    if (m) void runPresetSlot(Number(m[1])).catch((e) => notify('slot-error', 'Preset failed', String(e?.message ?? e)));
+    if (!m) return;
+    void runPresetSlot(Number(m[1])).catch((e) => notify(`slot|${m[1]}`, 'Preset failed', errorMessage(e)));
   });
 
   browser.alarms.onAlarm.addListener((alarm) => {
@@ -73,30 +85,32 @@ export default defineBackground(() => {
       return;
     }
     if (alarm.name.startsWith('expiry|')) {
-      const key = alarm.name.slice('expiry|'.length);
-      void (async () => {
-        const snapshot = (await browser.storage.local.get('snapshot')).snapshot as
-          | { items: { key: string; name: string }[] }
-          | undefined;
-        const name = snapshot?.items.find((i) => i.key === key)?.name ?? 'An activation';
-        await notify(`expiry|${key}`, 'Activation ending soon', `${name} expires soon.`, [{ title: 'Reactivate' }, { title: 'Dismiss' }]);
-      })();
+      void notifyExpiry(alarm.name.slice('expiry|'.length)).catch(() => undefined);
     }
+  });
+
+  browser.notifications.onClicked.addListener((id) => {
+    void browser.notifications.clear(id);
+    if (id !== TEST_NOTIFICATION_ID) void openAppWindow().catch(() => undefined);
   });
 
   browser.notifications.onButtonClicked.addListener((id, index) => {
     void browser.notifications.clear(id);
     if (!id.startsWith('expiry|') || index !== 0) return;
-    const key = id.slice('expiry|'.length);
-    void reactivate(key).catch((e) => notify(`reactivate-error|${key}`, 'Reactivate failed', String(e?.message ?? e)));
+    // Reactivation reports its own progress and failures.
+    void reactivate(id.slice('expiry|'.length)).catch(() => undefined);
+  });
+
+  browser.storage.onChanged.addListener((changes, area) => {
+    if (area === 'sync' && 'settings' in changes) void rescheduleAlarms().catch(() => undefined);
   });
 
   browser.windows.onBoundsChanged.addListener((win) => void rememberBounds(win).catch(() => undefined));
 
   browser.runtime.onInstalled.addListener(() => {
-    browser.alarms.create('refresh', { periodInMinutes: 15 });
+    void browser.alarms.create('refresh', { periodInMinutes: 15 });
   });
   browser.runtime.onStartup.addListener(() => {
-    browser.alarms.create('refresh', { periodInMinutes: 15 });
+    void browser.alarms.create('refresh', { periodInMinutes: 15 });
   });
 });

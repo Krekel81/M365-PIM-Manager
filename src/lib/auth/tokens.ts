@@ -3,7 +3,7 @@ import type { Account } from '../model';
 import { loadSettings, type Settings } from '../settings';
 import { interactiveAuthorize } from './authorize';
 import { decodeJwt, type JwtClaims } from './jwt';
-import { installOriginRule, isOriginError } from './origin-rule';
+import { installOriginRule, isOriginError, type OriginRuleMode } from './origin-rule';
 import { vaultClear, vaultGet, vaultSet } from './vault';
 
 const SCOPES = [
@@ -78,8 +78,10 @@ const SESSION_CACHE_KEY = 'tokens';
 const REFRESH_TOKEN = 'rt:graph';
 const EXPIRY_MARGIN_MS = 3 * 60 * 1000;
 
-const inflight = new Map<string, Promise<string>>();
-let originMode: 'extension-only' | 'no-tab' | null = null;
+const inflight = new Map<string, { run: Promise<string>; interactive: boolean }>();
+let cacheWrites: Promise<void> = Promise.resolve();
+let originMode: OriginRuleMode | null = null;
+let originRule: Promise<void> | null = null;
 
 function cacheKey(claims?: string): string {
   return `graph|${claims ?? ''}`;
@@ -98,23 +100,38 @@ async function readCache(): Promise<Record<string, CachedToken>> {
   return ((await browser.storage.session.get(SESSION_CACHE_KEY))[SESSION_CACHE_KEY] ?? {}) as Record<string, CachedToken>;
 }
 
-async function writeCache(key: string, token: CachedToken): Promise<void> {
-  const all = await readCache();
-  const now = Date.now();
-  for (const [k, v] of Object.entries(all)) if (v.expiresAt < now) delete all[k];
-  all[key] = token;
-  await browser.storage.session.set({ [SESSION_CACHE_KEY]: all });
+/** Writes one token. Writes run one at a time, so parallel step-ups cannot drop each other's token. */
+function writeCache(key: string, token: CachedToken): Promise<void> {
+  const run = cacheWrites.then(async () => {
+    const all = await readCache();
+    const now = Date.now();
+    for (const [k, v] of Object.entries(all)) if (v.expiresAt < now) delete all[k];
+    all[key] = token;
+    await browser.storage.session.set({ [SESSION_CACHE_KEY]: all });
+  });
+  cacheWrites = run.catch(() => undefined);
+  return run;
 }
 
-async function ensureOriginRule(): Promise<void> {
-  if (originMode) return;
-  originMode = 'extension-only';
-  await installOriginRule(originMode);
+/** Installs the Origin rule for a mode. Requests that run at the same time wait for the same install. */
+function useOriginRule(mode: OriginRuleMode): Promise<void> {
+  originMode = mode;
+  const run: Promise<void> = installOriginRule(mode).catch((e: unknown) => {
+    // Install again on the next request.
+    if (originRule === run) {
+      originRule = null;
+      originMode = null;
+    }
+    throw e;
+  });
+  originRule = run;
+  return run;
 }
 
 async function postToken(tenant: string, body: Record<string, string>): Promise<TokenResponse> {
-  await ensureOriginRule();
+  await (originRule ?? useOriginRule('extension-only'));
   for (let attempt = 0; attempt < 2; attempt++) {
+    const sentWith = originMode;
     const res = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenant)}/oauth2/v2.0/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -125,10 +142,9 @@ async function postToken(tenant: string, body: Record<string, string>): Promise<
     if (res.ok) return json as unknown as TokenResponse;
     const description = String(json.error_description ?? '');
     if (isOriginError(description)) {
-      if (attempt === 0 && originMode === 'extension-only') {
-        // Retry with a broader rule in case the initiator did not match.
-        originMode = 'no-tab';
-        await installOriginRule(originMode);
+      if (attempt === 0 && sentWith === 'extension-only') {
+        // Retry with a broader rule in case the initiator did not match. A parallel request may have switched already.
+        await (originMode === 'no-tab' && originRule ? originRule : useOriginRule('no-tab'));
         continue;
       }
       throw new OriginBlockedError();
@@ -208,11 +224,23 @@ export interface TokenOptions {
 /** Returns a Microsoft Graph access token, refreshing or signing in as needed. */
 export function getToken(opts: TokenOptions = {}): Promise<string> {
   const key = cacheKey(opts.claims);
+  const interactive = opts.interactive !== false;
   const existing = inflight.get(key);
-  if (existing && !opts.forceRefresh) return existing;
-  const run = acquire(key, opts).finally(() => inflight.delete(key));
-  inflight.set(key, run);
-  return run;
+  if (existing && !opts.forceRefresh) {
+    // A silent attempt cannot do what this call may do, so sign in after it when it fails for that reason.
+    if (interactive && !existing.interactive) {
+      return existing.run.catch((e) => (e instanceof InteractionRequiredError ? getToken(opts) : Promise.reject(e)));
+    }
+    return existing.run;
+  }
+  const entry = { run: acquire(key, opts), interactive };
+  inflight.set(key, entry);
+  entry.run
+    .finally(() => {
+      if (inflight.get(key) === entry) inflight.delete(key);
+    })
+    .catch(() => undefined);
+  return entry.run;
 }
 
 async function acquire(key: string, opts: TokenOptions): Promise<string> {

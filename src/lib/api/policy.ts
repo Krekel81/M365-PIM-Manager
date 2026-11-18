@@ -107,6 +107,17 @@ export function classifyActivationError(code: string, message: string, authentic
   return { kind: 'other' };
 }
 
+/**
+ * What the status of a new activation request means for the user. Only the approval states mean
+ * waiting; provisioning and schedule creation finish on their own within moments.
+ */
+export function classifyRequestStatus(status: string | undefined | null): 'activated' | 'pending' | 'failed' {
+  const s = (status ?? '').toLowerCase();
+  if (s.startsWith('pendingapproval') || s === 'pendingadmindecision') return 'pending';
+  if (s === 'failed' || s === 'denied' || s === 'canceled' || s === 'revoked') return 'failed';
+  return 'activated';
+}
+
 /** Folds what a failed activation taught us into the cached requirements. */
 export function learnFromProblem(req: Requirements, problem: ActivationProblem): Requirements {
   const next: Requirements = { ...req, source: req.source === 'policy' ? 'policy' : 'learned' };

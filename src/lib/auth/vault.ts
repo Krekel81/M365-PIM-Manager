@@ -19,7 +19,18 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-async function getKey(): Promise<CryptoKey> {
+let keyPromise: Promise<CryptoKey> | null = null;
+
+/** The vault key, created on first use. Cached, so parallel calls cannot create two different keys. */
+function getKey(): Promise<CryptoKey> {
+  keyPromise ??= loadKey().catch((e) => {
+    keyPromise = null;
+    throw e;
+  });
+  return keyPromise;
+}
+
+async function loadKey(): Promise<CryptoKey> {
   const db = await openDb();
   const existing = await new Promise<CryptoKey | undefined>((resolve, reject) => {
     const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(KEY_ID);
@@ -59,17 +70,31 @@ async function unseal(sealed: Sealed): Promise<string> {
   return new TextDecoder().decode(plain);
 }
 
+async function readAll(): Promise<Record<string, Sealed>> {
+  return ((await browser.storage.local.get(STORAGE_KEY))[STORAGE_KEY] ?? {}) as Record<string, Sealed>;
+}
+
+let writes: Promise<void> = Promise.resolve();
+
+/** Runs writes one at a time, so parallel writes cannot drop each other's value and a clear cannot be undone. */
+function queued(write: () => Promise<void>): Promise<void> {
+  const run = writes.then(write);
+  writes = run.catch(() => undefined);
+  return run;
+}
+
 /** Stores a value under a name, encrypted. Pass null to remove it. */
-export async function vaultSet(name: string, value: string | null): Promise<void> {
-  const all = ((await browser.storage.local.get(STORAGE_KEY))[STORAGE_KEY] ?? {}) as Record<string, Sealed>;
-  if (value === null) delete all[name];
-  else all[name] = await seal(value);
-  await browser.storage.local.set({ [STORAGE_KEY]: all });
+export function vaultSet(name: string, value: string | null): Promise<void> {
+  return queued(async () => {
+    const all = await readAll();
+    if (value === null) delete all[name];
+    else all[name] = await seal(value);
+    await browser.storage.local.set({ [STORAGE_KEY]: all });
+  });
 }
 
 export async function vaultGet(name: string): Promise<string | null> {
-  const all = ((await browser.storage.local.get(STORAGE_KEY))[STORAGE_KEY] ?? {}) as Record<string, Sealed>;
-  const sealed = all[name];
+  const sealed = (await readAll())[name];
   if (!sealed) return null;
   try {
     return await unseal(sealed);
@@ -78,6 +103,6 @@ export async function vaultGet(name: string): Promise<string | null> {
   }
 }
 
-export async function vaultClear(): Promise<void> {
-  await browser.storage.local.remove(STORAGE_KEY);
+export function vaultClear(): Promise<void> {
+  return queued(() => browser.storage.local.remove(STORAGE_KEY));
 }

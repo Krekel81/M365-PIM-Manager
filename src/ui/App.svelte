@@ -9,6 +9,7 @@
   import SettingsView from './components/SettingsView.svelte';
   import JobBanner from './components/JobBanner.svelte';
   import type { EligibleItem } from '@/lib/model';
+  import { send } from '@/lib/messaging';
   import { POPUP_DEFAULT } from '@/lib/popup-size';
 
   let { mode }: { mode: 'popup' | 'sidepanel' | 'window' } = $props();
@@ -31,7 +32,7 @@
   onMount(async () => {
     await app.init();
     if (app.sync.favourites.length === 0) tab = 'all';
-    windowId = (await browser.windows.getCurrent()).id;
+    windowId = (await browser.windows.getCurrent().catch(() => undefined))?.id;
   });
 
   const visible = $derived.by(() => {
@@ -50,11 +51,20 @@
   function openSidePanel() {
     if (windowId === undefined) return;
     // Must run synchronously inside the click, or the browser rejects it as not user initiated.
-    void browser.sidePanel.open({ windowId }).then(() => window.close());
+    void browser.sidePanel.open({ windowId }).then(
+      () => window.close(),
+      (e: unknown) => app.flash(e instanceof Error ? e.message : String(e), true),
+    );
   }
 
+  /** Closes the popup only once the window is open, so a failure stays visible. */
   async function openWindow() {
-    await app.call({ type: 'openWindow' });
+    try {
+      await send({ type: 'openWindow' });
+    } catch (e) {
+      app.flash(e instanceof Error ? e.message : String(e), true);
+      return;
+    }
     if (mode === 'popup') window.close();
   }
 
@@ -103,6 +113,8 @@
     app.resizePopup({ width: app.popupSize.width + d[0], height: app.popupSize.height + d[1] }, true);
   }
 </script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && app.confirmation && app.answer(false)} />
 
 <div
   class="app"
@@ -229,6 +241,18 @@
         if (done) selected = [];
       }}
     />
+  {/if}
+
+  {#if app.confirmation}
+    <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && app.answer(false)}>
+      <div class="dialog confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
+        <p id="confirm-text">{app.confirmation.text}</p>
+        <div class="dialog-actions">
+          <button type="button" onclick={() => app.answer(false)}>Cancel</button>
+          <button type="button" class="primary" onclick={() => app.answer(true)}>{app.confirmation.confirmLabel}</button>
+        </div>
+      </div>
+    </div>
   {/if}
 
   {#if app.toast}

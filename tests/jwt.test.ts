@@ -2,6 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { decodeJwt, hasAuthContext, hasMfa } from '../src/lib/auth/jwt';
 import { base64Url } from '../src/lib/auth/pkce';
 
+describe('more jwt decoding', () => {
+  it('decodes payloads that use the URL safe alphabet and need padding', () => {
+    const encoded = base64Url(new TextEncoder().encode(JSON.stringify({ s: '???>>>' })));
+    expect(encoded).toMatch(/[-_]/);
+    expect(encoded.length % 4).not.toBe(0);
+    expect(decodeJwt(`h.${encoded}.s`)).toEqual({ s: '???>>>' });
+  });
+
+  it('rejects a payload that is not JSON', () => {
+    expect(() => decodeJwt('h.bm90IGpzb24.s')).toThrow();
+  });
+
+  it('reads MFA and the authentication context only from arrays', () => {
+    expect(hasMfa({ amr: 'mfa' as unknown as string[] })).toBe(false);
+    expect(hasAuthContext({}, 'c1')).toBe(false);
+    expect(hasAuthContext({ acrs: 'c1' as unknown as string[] }, 'c1')).toBe(false);
+  });
+});
+
 function fakeJwt(payload: object): string {
   const enc = (o: object) => base64Url(new TextEncoder().encode(JSON.stringify(o)));
   return `${enc({ alg: 'none' })}.${enc(payload)}.sig`;

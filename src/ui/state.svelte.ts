@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { send, type Request, type Responses } from '@/lib/messaging';
 import type { Account, ActiveEntry, EligibleItem, Job, Snapshot } from '@/lib/model';
-import { DEFAULT_SETTINGS, loadSyncState, onSyncChanged, saveSync, type SyncState } from '@/lib/settings';
+import { DEFAULT_SETTINGS, loadSyncState, normalizeSyncValue, onSyncChanged, saveSync, type SyncState } from '@/lib/settings';
 import { sortItems } from '@/lib/sorting';
 import { clampPopupSize, loadPopupSize, POPUP_DEFAULT, savePopupSize, type PopupSize } from '@/lib/popup-size';
 
@@ -11,7 +11,11 @@ class AppState {
   job = $state<Job | null>(null);
   sync = $state<SyncState>({ settings: { ...DEFAULT_SETTINGS }, favourites: [], order: [], presets: [], itemPrefs: {} });
   now = $state(Date.now());
-  busy = $state(false);
+  /** Requests in flight. Several can overlap, for example a refresh while an activation runs. */
+  pending = $state(0);
+  busy = $derived(this.pending > 0);
+  /** Question shown in the app's own dialog, see confirm(). */
+  confirmation = $state<{ text: string; confirmLabel: string; resolve: (ok: boolean) => void } | null>(null);
   toast = $state<{ text: string; error: boolean } | null>(null);
   ready = $state(false);
   popupSize = $state<PopupSize>({ ...POPUP_DEFAULT });
@@ -45,7 +49,7 @@ class AppState {
       if (changes.job) this.job = (changes.job.newValue as Job | undefined) ?? null;
     });
     onSyncChanged((changed) => {
-      this.sync = { ...this.sync, ...changed, settings: { ...DEFAULT_SETTINGS, ...(changed.settings ?? this.sync.settings) } };
+      this.sync = { ...this.sync, ...changed };
     });
     setInterval(() => (this.now = Date.now()), 15_000);
 
@@ -56,7 +60,7 @@ class AppState {
   }
 
   async call<R extends Request>(request: R, opts: { quiet?: boolean; success?: string } = {}): Promise<Responses[R['type']] | undefined> {
-    this.busy = true;
+    this.pending++;
     try {
       const value = await send(request);
       if (opts.success) this.flash(opts.success);
@@ -65,7 +69,7 @@ class AppState {
       if (!opts.quiet) this.flash(e instanceof Error ? e.message : String(e), true);
       return undefined;
     } finally {
-      this.busy = false;
+      this.pending--;
     }
   }
 
@@ -78,8 +82,26 @@ class AppState {
   }
 
   async save<K extends keyof SyncState>(key: K, value: SyncState[K]): Promise<void> {
-    this.sync = { ...this.sync, [key]: value };
-    await saveSync(key, $state.snapshot(value) as SyncState[K]);
+    const clean = normalizeSyncValue(key, $state.snapshot(value));
+    this.sync = { ...this.sync, [key]: clean };
+    await saveSync(key, clean);
+  }
+
+  /**
+   * Asks a question in the app's own dialog. The browser's confirm() does not work reliably in
+   * popups and side panels. Resolves to true when the user confirms.
+   */
+  confirm(text: string, confirmLabel = 'Continue'): Promise<boolean> {
+    this.confirmation?.resolve(false);
+    return new Promise((resolve) => {
+      this.confirmation = { text, confirmLabel, resolve };
+    });
+  }
+
+  answer(ok: boolean): void {
+    const current = this.confirmation;
+    this.confirmation = null;
+    current?.resolve(ok);
   }
 
   /** Resizes the popup. Pass persist when the user is done (drag released, slider let go). */
@@ -94,14 +116,17 @@ class AppState {
   }
 
   /** Deactivates and activates again for the item's default duration. Asks first when approval is needed. */
-  reactivate(item: EligibleItem): void {
+  async reactivate(item: EligibleItem): Promise<void> {
     if (
       item.requirements.approval &&
-      !confirm(`${item.name} needs approval. Reactivating ends your current access until the new request is approved. Continue?`)
+      !(await this.confirm(
+        `${item.name} needs approval. Reactivating ends your current access until the new request is approved.`,
+        'Reactivate',
+      ))
     ) {
       return;
     }
-    void this.call({ type: 'reactivate', key: item.key });
+    await this.call({ type: 'reactivate', key: item.key });
   }
 
   isFavourite(key: string): boolean {

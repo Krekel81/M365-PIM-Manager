@@ -17,7 +17,7 @@ import {
   type RequestOutcome,
 } from './api/graph';
 import { ApiError } from './api/http';
-import { classifyActivationError, fallbackDurations, learnFromProblem } from './api/policy';
+import { classifyActivationError, classifyRequestStatus, fallbackDurations, learnFromProblem } from './api/policy';
 import { authContextClaims, cachedClaims, getAccount, getToken, InteractionRequiredError, mfaClaims } from './auth/tokens';
 import { hasMfa } from './auth/jwt';
 import type {
@@ -31,7 +31,16 @@ import type {
   Snapshot,
 } from './model';
 import { defaultDuration, reactivationInput } from './duration';
-import { loadSyncState } from './settings';
+import {
+  approvedMessage,
+  expiryMessage,
+  jobNotificationId,
+  notify,
+  reactivateMessage,
+  resultMessage,
+  startMessage,
+} from './notifications';
+import { DEFAULT_SETTINGS, loadSyncState, type Settings } from './settings';
 import { sortItems } from './sorting';
 import { buildJustification, withMarker } from './template';
 
@@ -59,12 +68,24 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-let refreshing: Promise<Snapshot> | null = null;
+let refreshing: { run: Promise<Snapshot>; force: boolean } | null = null;
 
-/** Reloads eligible items and active assignments. Policies are reloaded at most once an hour unless forced. */
+/**
+ * Reloads eligible items and active assignments. Policies are reloaded at most once an hour unless
+ * forced. Calls during a refresh share it, and a forced call during a normal one runs again
+ * afterwards so the policy reload it asked for is not skipped.
+ */
 export function refresh(force = false): Promise<Snapshot> {
-  refreshing ??= doRefresh(force).finally(() => (refreshing = null));
-  return refreshing;
+  if (refreshing && (refreshing.force || !force)) return refreshing.run;
+  if (refreshing) return refreshing.run.catch(() => undefined).then(() => refresh(true));
+  const current = { run: doRefresh(force), force };
+  refreshing = current;
+  current.run
+    .finally(() => {
+      if (refreshing === current) refreshing = null;
+    })
+    .catch(() => undefined);
+  return current.run;
 }
 
 async function doRefresh(force: boolean): Promise<Snapshot> {
@@ -77,18 +98,29 @@ async function doRefresh(force: boolean): Promise<Snapshot> {
   const items: EligibleItem[] = [];
   const active: ActiveEntry[] = [];
   const errors: Snapshot['errors'] = {};
+  const failed: ItemKind[] = [];
   let needsSignIn = false;
   results.forEach((r, i) => {
     const kind = sources[i][0];
     if (r.status === 'fulfilled') {
       items.push(...r.value.items);
       active.push(...r.value.active);
-    } else if (r.reason instanceof InteractionRequiredError) {
-      needsSignIn = true;
-    } else {
-      errors[kind] = errorText(r.reason);
+      return;
     }
+    failed.push(kind);
+    if (r.reason instanceof InteractionRequiredError) needsSignIn = true;
+    else errors[kind] = errorText(r.reason);
   });
+
+  // Keep the previous data of a source that failed, so a hiccup or an expired session does not
+  // empty the list.
+  const previous = await getSnapshot();
+  for (const kind of failed) {
+    const kept = previous?.items.filter((i) => i.kind === kind) ?? [];
+    const keys = new Set(kept.map((i) => i.key));
+    items.push(...kept);
+    active.push(...(previous?.active.filter((a) => keys.has(a.key)) ?? []));
+  }
 
   const cache = await getRequirementCache();
   if (force || Date.now() - cache.at > POLICY_TTL_MS) {
@@ -102,16 +134,6 @@ async function doRefresh(force: boolean): Promise<Snapshot> {
     await browser.storage.local.set({ requirements: cache });
   }
   for (const item of items) if (cache.map[item.key]) item.requirements = cache.map[item.key];
-
-  // Keep the previous data for a source that failed, so a hiccup does not empty the list.
-  const previous = await getSnapshot();
-  if (previous) {
-    for (const kind of Object.keys(errors) as ItemKind[]) {
-      items.push(...previous.items.filter((i) => i.kind === kind));
-      const keys = new Set(previous.items.filter((i) => i.kind === kind).map((i) => i.key));
-      active.push(...previous.active.filter((a) => keys.has(a.key)));
-    }
-  }
 
   const snapshot: Snapshot = {
     items: sortItems(items),
@@ -129,18 +151,17 @@ async function doRefresh(force: boolean): Promise<Snapshot> {
 /** Shows a notification when a request that was pending approval became active. */
 async function notifyApprovals(before: Snapshot | null, after: Snapshot): Promise<void> {
   if (!before) return;
-  const wasPending = new Set(before.active.filter((a) => a.state === 'pending').map((a) => a.key));
+  const pendingKeys = (s: Snapshot) => new Set(s.active.filter((a) => a.state === 'pending').map((a) => a.key));
+  const wasPending = pendingKeys(before);
+  const stillPending = pendingKeys(after);
+  const done = new Set<string>();
   for (const a of after.active) {
-    if (a.state !== 'active' || !wasPending.has(a.key)) continue;
+    if (a.state !== 'active' || a.permanent || done.has(a.key)) continue;
+    if (!wasPending.has(a.key) || stillPending.has(a.key)) continue;
+    done.add(a.key);
     const item = after.items.find((i) => i.key === a.key);
-    await notify(`approved|${a.key}`, 'Request approved', `${item?.name ?? 'Your request'} is now active.`);
+    await notify(`approved|${a.key}`, 'Request approved', approvedMessage(item?.name ?? 'Your request', a.endDateTime));
   }
-}
-
-export async function notify(id: string, title: string, message: string, buttons?: { title: string }[]): Promise<void> {
-  await browser.notifications
-    .create(id, { type: 'basic', iconUrl: browser.runtime.getURL('/icon/128.png'), title, message, buttons, priority: 1 })
-    .catch(() => undefined);
 }
 
 async function scheduleAlarms(snapshot: Snapshot): Promise<void> {
@@ -151,11 +172,38 @@ async function scheduleAlarms(snapshot: Snapshot): Promise<void> {
     for (const a of snapshot.active) {
       if (a.state !== 'active' || a.permanent || !a.endDateTime) continue;
       const when = new Date(a.endDateTime).getTime() - settings.notifyBeforeMinutes * 60_000;
-      if (when > Date.now()) browser.alarms.create(`expiry|${a.key}`, { when });
+      if (when > Date.now()) await browser.alarms.create(`expiry|${a.key}`, { when });
     }
   }
-  if (snapshot.active.some((a) => a.state === 'pending')) browser.alarms.create('poll', { periodInMinutes: 1 });
-  else await browser.alarms.clear('poll');
+  if (!snapshot.active.some((a) => a.state === 'pending')) await browser.alarms.clear('poll');
+  // Creating it again would push its first run back by a minute every time.
+  else if (!existing.some((a) => a.name === 'poll')) await browser.alarms.create('poll', { periodInMinutes: 1 });
+}
+
+/** Schedules the expiry reminders again, for example after the reminder setting changed. */
+export async function rescheduleAlarms(): Promise<void> {
+  const snapshot = await getSnapshot();
+  if (snapshot) await scheduleAlarms(snapshot);
+}
+
+/** Removes expiry reminders and approval polling, for example after signing out. */
+export async function clearActivityAlarms(): Promise<void> {
+  for (const a of await browser.alarms.getAll()) {
+    if (a.name.startsWith('expiry|') || a.name === 'poll') await browser.alarms.clear(a.name);
+  }
+}
+
+/** Shows the reminder for an activation that ends soon, with a Reactivate button. */
+export async function notifyExpiry(key: string): Promise<void> {
+  const [snapshot, { settings }] = await Promise.all([getSnapshot(), loadSyncState()]);
+  if (settings.notifyBeforeMinutes <= 0) return;
+  const entry = snapshot?.active.find((a) => a.key === key && a.state === 'active' && !a.permanent && a.endDateTime);
+  // Deactivated or ended since the reminder was scheduled, for example while the computer slept.
+  if (!snapshot || !entry?.endDateTime || new Date(entry.endDateTime).getTime() <= Date.now()) return;
+  const name = snapshot.items.find((i) => i.key === key)?.name ?? 'An activation';
+  await notify(`expiry|${key}`, 'Activation ending soon', expiryMessage(name, entry.endDateTime), {
+    buttons: [{ title: 'Reactivate' }, { title: 'Dismiss' }],
+  });
 }
 
 /** Keeps the service worker alive during long work such as waiting for the user to sign in. */
@@ -199,6 +247,10 @@ export async function buildInputs(keys: string[], opts: InputOptions = {}): Prom
     });
   }
   return out;
+}
+
+function needsStepUp(item: EligibleItem): boolean {
+  return item.requirements.mfa || !!item.requirements.authContext;
 }
 
 /** Picks the claims to ask for up front, so a known step-up does not cost a failed request first. */
@@ -246,6 +298,7 @@ async function activateOne(
 
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
+      const started = Date.now();
       const outcome = await submit(
         {
           principalId,
@@ -258,10 +311,21 @@ async function activateOne(
         claims,
       );
       if (shortened && req.source !== 'policy') {
-        await learn({ ...req, maxDurationMinutes: duration });
+        await learn({ ...req, maxDurationMinutes: duration, source: 'learned' });
       }
-      const pending = /Pending/i.test(outcome.status);
-      return { ...base, status: pending ? 'pending' : 'activated', message: pending ? 'Waiting for approval.' : undefined };
+      switch (classifyRequestStatus(outcome?.status)) {
+        case 'pending':
+          return { ...base, status: 'pending', message: 'Waiting for approval.' };
+        case 'failed':
+          return { ...base, status: 'failed', message: `PIM answered with status ${outcome.status}.` };
+        default:
+          return {
+            ...base,
+            status: 'activated',
+            durationMinutes: duration,
+            endDateTime: new Date(started + duration * 60_000).toISOString(),
+          };
+      }
     } catch (e) {
       if (!(e instanceof ApiError)) return { ...base, status: 'failed', message: errorText(e) };
       const problem = classifyActivationError(e.code, e.message, e.authenticate);
@@ -321,18 +385,47 @@ export function activateMany(inputs: ActivationInput[], label: string): Promise<
   return running;
 }
 
-/** `reactivate` means the items were just deactivated, so the cached snapshot may still show them as active. */
-async function runActivation(inputs: ActivationInput[], label: string, reactivate = false): Promise<ActivationResult[]> {
+function uniqueByKey(inputs: ActivationInput[]): ActivationInput[] {
+  const seen = new Set<string>();
+  return inputs.filter((i) => {
+    if (seen.has(i.key)) return false;
+    seen.add(i.key);
+    return true;
+  });
+}
+
+interface RunOptions {
+  /** The items were just deactivated, so the cached snapshot may still show them as active. */
+  reactivate?: boolean;
+  /** Id of a notice that is already showing, so the progress and the result replace it. */
+  jobId?: string;
+}
+
+async function runActivation(requested: ActivationInput[], label: string, opts: RunOptions = {}): Promise<ActivationResult[]> {
   const stop = keepAlive();
-  const job: Job = { id: crypto.randomUUID(), label, running: true, startedAt: new Date().toISOString(), total: inputs.length, results: [] };
-  await setJob(job);
+  const inputs = uniqueByKey(requested);
+  const job: Job = {
+    id: opts.jobId ?? crypto.randomUUID(),
+    label,
+    running: true,
+    startedAt: new Date().toISOString(),
+    total: inputs.length,
+    results: [],
+  };
+  let settings: Settings = DEFAULT_SETTINGS;
+  let snapshot: Snapshot | null = null;
+  const nameOf = (key: string) => snapshot?.items.find((i) => i.key === key)?.name ?? key;
   try {
+    await setJob(job);
+    [settings, snapshot] = await Promise.all([loadSyncState().then((s) => s.settings), getSnapshot()]);
     const account = await getAccount();
     if (!account) throw new InteractionRequiredError('Sign in first.');
+    if (settings.notifyOnActivation && inputs.length > 0) await notifyStart(job, inputs, snapshot);
     // Make sure the base Graph token exists before asking for step-ups.
     await getToken();
-    const snapshot = (await getSnapshot()) ?? (await refresh());
-    const byKey = new Map(snapshot.items.map((i) => [i.key, i]));
+    const snap = snapshot ?? (await refresh());
+    snapshot = snap;
+    const byKey = new Map(snap.items.map((i) => [i.key, i]));
     const ordered = [...inputs].sort((a, b) => claimOrder(byKey.get(a.key)) - claimOrder(byKey.get(b.key)));
     const lastInputs = ((await browser.storage.local.get('lastInputs')).lastInputs ?? {}) as Record<string, ActivationInput>;
 
@@ -340,12 +433,12 @@ async function runActivation(inputs: ActivationInput[], label: string, reactivat
       const item = byKey.get(input.key);
       let result: ActivationResult;
       if (!item) result = { key: input.key, name: input.key, status: 'failed', message: 'No longer eligible.' };
-      else if (reactivate) {
+      else if (opts.reactivate) {
         result = await activateOne(item, input, account.oid, true);
         if (result.status === 'failed') result.message = `Deactivated, but activating again failed: ${result.message ?? 'unknown error'}`;
-      } else if (snapshot.active.some((a) => a.key === item.key && isActiveNow(a)))
+      } else if (snap.active.some((a) => a.key === item.key && isActiveNow(a)))
         result = { key: item.key, name: item.name, status: 'skipped', message: 'Already active.' };
-      else if (snapshot.active.some((a) => a.key === item.key && a.state === 'pending'))
+      else if (snap.active.some((a) => a.key === item.key && a.state === 'pending'))
         result = { key: item.key, name: item.name, status: 'pending', message: 'A request is already waiting for approval.' };
       else result = await activateOne(item, input, account.oid);
       if (result.status === 'activated' || result.status === 'pending') lastInputs[input.key] = input;
@@ -354,16 +447,21 @@ async function runActivation(inputs: ActivationInput[], label: string, reactivat
     }
     await browser.storage.local.set({ lastInputs });
   } catch (e) {
-    for (const input of inputs.slice(job.results.length)) {
-      job.results.push({ key: input.key, name: input.key, status: 'failed', message: errorText(e) });
+    const done = new Set(job.results.map((r) => r.key));
+    for (const input of inputs) {
+      if (!done.has(input.key)) job.results.push({ key: input.key, name: nameOf(input.key), status: 'failed', message: errorText(e) });
     }
   } finally {
     job.running = false;
-    await setJob(job);
+    await setJob(job).catch(() => undefined);
+  }
+  try {
+    // Report before refreshing, which can take a few seconds.
+    await notifyResult(job, settings.notifyOnActivation);
+    await refresh().catch(() => undefined);
+  } finally {
     stop();
   }
-  await refresh().catch(() => undefined);
-  await notifySummary(job);
   return job.results;
 }
 
@@ -373,17 +471,18 @@ function claimOrder(item: EligibleItem | undefined): number {
   return ac ? 2 + Number(ac.replace(/\D/g, '')) : item.requirements.mfa ? 1 : 0;
 }
 
-async function notifySummary(job: Job): Promise<void> {
-  const count = (s: string) => job.results.filter((r) => r.status === s).length;
-  const parts = [
-    count('activated') && `${count('activated')} activated`,
-    count('pending') && `${count('pending')} waiting for approval`,
-    count('skipped') && `${count('skipped')} already active`,
-    count('failed') && `${count('failed')} failed`,
-  ].filter(Boolean);
-  const failed = job.results.find((r) => r.status === 'failed');
-  const detail = failed ? `\n${failed.name}: ${failed.message ?? 'failed'}` : '';
-  await notify(`job|${job.id}`, job.label, `${parts.join(', ')}${detail}`);
+/** Progress notice, so an activation started from a shortcut is visibly under way. */
+async function notifyStart(job: Job, inputs: ActivationInput[], snapshot: Snapshot | null): Promise<void> {
+  const items = inputs.map((input) => snapshot?.items.find((i) => i.key === input.key));
+  const names = inputs.map((input, n) => items[n]?.name ?? input.key);
+  const signIn = items.some((i) => !!i && needsStepUp(i));
+  await notify(jobNotificationId(job.id), job.label, startMessage(job.label, names, signIn), { silent: true });
+}
+
+/** Replaces the progress notice with the outcome. With notifications turned off, only failures show. */
+async function notifyResult(job: Job, enabled: boolean): Promise<void> {
+  if (!enabled && !job.results.some((r) => r.status === 'failed')) return;
+  await notify(jobNotificationId(job.id), job.label, resultMessage(job));
 }
 
 async function itemAndAccount(key: string) {
@@ -439,12 +538,29 @@ export async function cancelRequest(key: string): Promise<void> {
  * configured default duration, so the clock starts over. Runs in the same queue as other activations.
  */
 export function reactivate(key: string): Promise<ActivationResult[]> {
-  running = running.catch(() => []).then(async () => {
-    const stop = keepAlive();
-    const { item, input } = await prepareReactivation(key).finally(stop);
-    return runActivation([input], `Reactivate ${item.name}`, true);
-  });
+  running = running.catch(() => []).then(() => runReactivation(key));
   return running;
+}
+
+async function runReactivation(key: string): Promise<ActivationResult[]> {
+  const jobId = crypto.randomUUID();
+  const [snapshot, { settings }] = await Promise.all([getSnapshot(), loadSyncState()]);
+  const item = snapshot?.items.find((i) => i.key === key);
+  const label = `Reactivate ${item?.name ?? 'activation'}`;
+  const stop = keepAlive();
+  let input: ActivationInput;
+  try {
+    if (settings.notifyOnActivation) {
+      await notify(jobNotificationId(jobId), label, reactivateMessage(!!item && needsStepUp(item)), { silent: true });
+    }
+    input = (await prepareReactivation(key)).input;
+  } catch (e) {
+    await notify(jobNotificationId(jobId), label, `Failed: ${errorText(e)}`);
+    throw e;
+  } finally {
+    stop();
+  }
+  return runActivation([input], label, { reactivate: true, jobId });
 }
 
 async function prepareReactivation(key: string): Promise<{ item: EligibleItem; input: ActivationInput }> {
@@ -469,12 +585,10 @@ export async function runPreset(id: string): Promise<ActivationResult[]> {
   const { presets } = await loadSyncState();
   const preset = presets.find((p) => p.id === id);
   if (!preset) throw new Error('Preset not found.');
+  if (!(await getAccount())) throw new Error('Sign in to M365 PIM Manager first.');
   if (!(await getSnapshot())) await refresh();
   const inputs = await buildInputs(preset.itemKeys, { template: preset.template || undefined, presetName: preset.name });
-  if (inputs.length === 0) {
-    await notify(`preset|${id}`, preset.name, 'None of the items in this preset are eligible.');
-    return [];
-  }
+  if (inputs.length === 0) throw new Error(`None of the items in ${preset.name} are eligible.`);
   return activateMany(inputs, preset.name);
 }
 

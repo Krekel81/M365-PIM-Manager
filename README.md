@@ -14,7 +14,7 @@ A Chrome and Edge extension that brings all your Privileged Identity Management 
 - **Marker:** a fixed string you choose is added to every justification. Activations in your audit logs that lack the marker were made outside the extension, so they stand out.
 - **Reactivate:** an active role or group with little time left can start over from the list or the Active tab. The extension deactivates it and activates it again for the default duration you set for that item (tick "Default for this item" in the Activate dialog), with the same justification and ticket. Any step-up sign-in happens before the deactivation, so cancelling it leaves your current access alone. PIM allows this 5 minutes after an activation started.
 - **Active view:** time remaining, reactivate, deactivate early, and cancel pending approval requests.
-- **Notifications:** a reminder before an activation expires (with a Reactivate button), and a notice when a request gets approved.
+- **Notifications:** a desktop notification tells you when an activation starts and replaces itself with the result when it finishes, so a keyboard shortcut or preset gives feedback without opening the popup. Turn these off in Settings if you like; a failed activation always shows one. You also get a reminder before an activation expires (with a Reactivate button) and a notice when a request gets approved. **Send test notification** in Settings checks that your system shows them.
 - Popup and side panel. Resize the popup by dragging its bottom left corner (double-click it to reset) or with the sliders in Settings, up to the browser limit of 800 x 600. The size is saved per device. Need more room? The window button in the header opens the extension in its own window that you can resize and move freely; it reopens at the same size and position. The theme follows your system. Settings, favourites and presets sync through your browser profile.
 
 ## Install
@@ -70,16 +70,22 @@ After that, every user can sign in from the extension.
 - **Requirements show a "?".** Reading PIM policies needs a directory reader role. Without one, the extension learns each requirement from the first activation and remembers it.
 - **"Microsoft refused the token request because the browser added an Origin header."** Your browser did not apply the header rule. Create your own app registration instead: a public client with the redirect URI `https://login.microsoftonline.com/common/oauth2/nativeclient` and the same delegated permissions. Enter its client id under Settings, Advanced.
 - **Test token refresh** in Settings shows whether silent token renewal works.
+- **No notifications show up.** Click **Send test notification** in Settings. If the extension says it was sent but nothing appears, the system is hiding it. On Windows, open Settings, System, Notifications, allow Microsoft Edge (or Google Chrome) and turn off Do not disturb. On macOS, allow the browser under System Settings, Notifications, and check Focus. The Settings page shows the steps for your system.
 
 ## Development
 
 ```bash
 npm run dev                          # Chrome with hot reload
 npm run dev:edge                     # Edge with hot reload
-npm run check                        # Type check (TypeScript and Svelte)
-npm test                             # Unit tests
+npm run check                        # Type check (TypeScript, Svelte and the tests)
+npm test                             # All tests
+npm run test:watch                   # Tests in watch mode
+npx vitest run --project unit        # Background and library tests (Node)
+npx vitest run --project ui          # Svelte component tests (jsdom)
 npx vitest run tests/policy.test.ts  # One test file
 ```
+
+The tests run against WXT's fake browser APIs and a stubbed `fetch`, so they need no browser, account or tenant. `tests/` covers the background: activation with step-up and retries, presets, reactivation, notifications, keyboard commands, alarms, tokens, the encrypted vault, Graph calls and policy parsing. `tests/ui/` renders the Svelte components in jsdom and uses them the way a person would: clicking, typing, dragging and resizing.
 
 ## License
 

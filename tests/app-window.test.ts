@@ -96,3 +96,49 @@ describe('app window', () => {
     );
   });
 });
+
+describe('app window edge cases', () => {
+  beforeEach(() => {
+    fake.windows.clear();
+    for (const area of [fake.browser.storage.local, fake.browser.storage.session]) {
+      for (const k of Object.keys(area.data)) delete area.data[k];
+    }
+    vi.clearAllMocks();
+  });
+
+  it('rounds and ignores values that are not numbers', () => {
+    expect(sanitizeBounds({ left: 1.6, top: Number.NaN, width: 700.4, height: '800' as unknown as number })).toEqual({
+      width: 700,
+      height: WINDOW_DEFAULT.height,
+    });
+  });
+
+  it('opens a new window when the remembered one was closed', async () => {
+    fake.browser.storage.session.data.appWindowId = 7;
+    await openAppWindow();
+    expect(fake.browser.windows.update).not.toHaveBeenCalled();
+    expect(fake.browser.windows.create).toHaveBeenCalledTimes(1);
+    expect(fake.browser.storage.session.data.appWindowId).toBe(42);
+  });
+
+  it('ignores bounds events without an id or a size, and before a window was opened', async () => {
+    await rememberBounds({ id: 42, width: 700, height: 900 });
+    await openAppWindow();
+    await rememberBounds({ width: 700, height: 900 });
+    await rememberBounds({ id: 42, height: 900 });
+    await rememberBounds({ id: 42, width: 700 });
+    expect(fake.browser.storage.local.data.windowBounds).toBeUndefined();
+  });
+
+  it('stores bounds no smaller than the minimum size', async () => {
+    await openAppWindow();
+    await rememberBounds({ id: 42, left: 5.4, top: 6.6, width: 100, height: 100 });
+    expect(fake.browser.storage.local.data.windowBounds).toEqual({ left: 5, top: 7, width: WINDOW_MIN.width, height: WINDOW_MIN.height });
+  });
+
+  it('does not remember a window the browser did not return', async () => {
+    fake.browser.windows.create.mockResolvedValueOnce(undefined as never);
+    await openAppWindow();
+    expect(fake.browser.storage.session.data.appWindowId).toBeUndefined();
+  });
+});

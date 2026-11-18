@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from '../state.svelte';
+  import { formatClock } from '../format';
 
   let dismissed = $state<string | null>(null);
   const job = $derived(app.job);
@@ -25,7 +26,11 @@
         <li class={r.status}>
           <span class="status">{LABEL[r.status]}</span>
           <span>{r.name}</span>
-          {#if r.message}<small class="muted">{r.message}</small>{/if}
+          {#if r.status === 'activated' && r.endDateTime}
+            <small class="muted">Until {formatClock(r.endDateTime, app.now)}</small>
+          {:else if r.message}
+            <small class="muted">{r.message}</small>
+          {/if}
         </li>
       {/each}
     </ul>

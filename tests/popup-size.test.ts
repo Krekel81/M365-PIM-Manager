@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { clampPopupSize, POPUP_DEFAULT, POPUP_MAX, POPUP_MIN } from '../src/lib/popup-size';
+import { fakeBrowser } from 'wxt/testing/fake-browser';
+import { clampPopupSize, loadPopupSize, POPUP_DEFAULT, POPUP_MAX, POPUP_MIN, savePopupSize } from '../src/lib/popup-size';
+
+describe('stored popup size', () => {
+  it('loads the stored size within limits and falls back for missing values', async () => {
+    expect(await loadPopupSize()).toEqual(POPUP_DEFAULT);
+    await fakeBrowser.storage.local.set({ popupSize: { width: 9999, height: 400 } });
+    expect(await loadPopupSize()).toEqual({ width: POPUP_MAX.width, height: 400 });
+    await fakeBrowser.storage.local.set({ popupSize: { height: 500 } });
+    expect(await loadPopupSize()).toEqual({ width: POPUP_DEFAULT.width, height: 500 });
+  });
+
+  it('saves a size within limits', async () => {
+    await savePopupSize({ width: 100.4, height: 590.6 });
+    expect((await fakeBrowser.storage.local.get('popupSize')).popupSize).toEqual({ width: POPUP_MIN.width, height: 591 });
+  });
+
+  it('accepts only finite numbers', () => {
+    expect(clampPopupSize({ width: '700' as unknown as number, height: Number.POSITIVE_INFINITY })).toEqual(POPUP_DEFAULT);
+  });
+});
 
 describe('clampPopupSize', () => {
   it('uses the default when nothing is stored', () => {

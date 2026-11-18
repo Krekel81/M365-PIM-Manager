@@ -49,4 +49,30 @@ describe('reactivationInput', () => {
   it('falls back to the policy maximum when nothing is configured', () => {
     expect(reactivationInput(item, sync(), previous).durationMinutes).toBe(720);
   });
+
+  it('uses the key of the item it reactivates', () => {
+    expect(reactivationInput(item, sync(), { ...previous, key: 'other' }).key).toBe(item.key);
+  });
+});
+
+describe('defaultDuration with bad values', () => {
+  const prefs = (v: unknown) => ({
+    settings: { ...DEFAULT_SETTINGS, defaultDurationMinutes: 60 },
+    itemPrefs: { [item.key]: { durationMinutes: v as number } },
+  });
+
+  it('ignores zero, negative and non-numeric item defaults', () => {
+    expect(defaultDuration(item, prefs(0))).toBe(60);
+    expect(defaultDuration(item, prefs(-15))).toBe(60);
+    expect(defaultDuration(item, prefs(Number.NaN))).toBe(60);
+    expect(defaultDuration(item, prefs('90'))).toBe(60);
+  });
+
+  it('ignores a negative global default', () => {
+    expect(defaultDuration(item, sync(undefined, -30))).toBe(720);
+  });
+
+  it('rounds fractional minutes', () => {
+    expect(defaultDuration(item, sync(90.4))).toBe(90);
+  });
 });
