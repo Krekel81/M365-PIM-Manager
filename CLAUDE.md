@@ -4,7 +4,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-M365-PIM-Manager is a new project. The repository has only a README so far. Nobody has picked a language, framework, build tooling or architecture yet. Once the plan is agreed, add the build, lint and test commands (including how to run a single test) and a short architecture overview here.
+A Manifest V3 browser extension for Chrome and Edge that activates Entra ID PIM roles, PIM for Groups and Azure resource roles. Built with WXT, Svelte 5 and TypeScript. Tests use Vitest.
+
+## Commands
+
+- `npm install` installs dependencies and runs `wxt prepare` (generates `.wxt/` types).
+- `npm run dev` / `npm run dev:edge` start a browser with hot reload.
+- `npm run build` / `npm run build:edge` build to `.output/chrome-mv3` / `.output/edge-mv3`.
+- `npm run zip` / `npm run zip:edge` package a build.
+- `npm run check` type checks TypeScript and Svelte (svelte-check). There is no separate linter.
+- `npm test` runs all unit tests. Run a single file with `npx vitest run tests/policy.test.ts`, or a single test with `npx vitest run -t "parses ISO 8601 durations"`.
+
+Keep TypeScript on 5.x; svelte-check does not support newer major versions yet.
+
+## Architecture
+
+- `src/entrypoints/background.ts` is the service worker. It handles messages from the UI, keyboard commands (`preset-1` to `preset-10`), alarms (refresh, approval polling, expiry reminders) and notification buttons. All API work runs here so it survives the popup closing.
+- `src/lib/service.ts` holds the background logic: refresh into a cached `Snapshot`, multi-item activation with step-up and retry, deactivate, renew (deactivate then activate), cancel, presets.
+- `src/lib/auth/` does sign-in. `authorize.ts` runs the PKCE code flow in a popup window and catches the redirect via `tabs.onUpdated`. `tokens.ts` redeems and refreshes tokens per resource (`graph`, `arm`) and per claims request (MFA or authentication context). `origin-rule.ts` installs a declarativeNetRequest rule that strips the `Origin` header from token requests, which Entra rejects for native clients. `vault.ts` encrypts refresh tokens at rest.
+- `src/lib/api/` talks to Microsoft Graph (`graph.ts`, Entra roles and groups) and Azure Resource Manager (`arm.ts`). `http.ts` adds tokens, paging and `$batch`. `policy.ts` parses PIM policy rules and classifies activation errors into requirements to learn.
+- `src/lib/sorting.ts` ranks items by privilege and applies the user's drag order. `template.ts` renders justifications and adds the marker. `settings.ts` stores synced settings, favourites, order, presets and per-item defaults in `storage.sync`.
+- `src/ui/` is the Svelte UI shared by the popup and side panel (`App.svelte` with a `mode` prop). `state.svelte.ts` mirrors storage into runes state and sends requests to the background via `src/lib/messaging.ts`.
+- Item keys: `entra:{roleDefinitionId}:{directoryScopeId}`, `group:{groupId}:{accessId}`, `azure:{scope}:{roleDefinitionGuid}`. Favourites, order, presets and requirement caches use them.
 
 ## Working agreement
 

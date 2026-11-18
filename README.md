@@ -1,1 +1,88 @@
-# M365-PIM-Manager
+# M365 PIM Manager
+
+A Chrome and Edge extension that brings all your Privileged Identity Management (PIM) eligibilities together in one place: Entra ID roles, PIM for Groups and Azure resource roles.
+
+## Features
+
+- **One list, sorted by privilege.** Global Administrator is at the top and reader roles are at the bottom. A group ranks as high as the roles it grants. You can drag items into your own order.
+- **Tabs:** Favourites, All, Roles, Groups, Active and Presets.
+- **Favourites:** star any role or group to pin it to the Favourites tab.
+- **Multi-select activation:** pick several items and activate them in one go. They share a justification and ticket number, and you can override both per item.
+- **Auto-elevate:** the lightning button activates an item right away with your standard justification. Presets do the same for a fixed set of items, from a button or a keyboard shortcut.
+- **Policy aware:** the extension reads each PIM policy (justification, ticket, MFA, Conditional Access authentication context, approval, maximum duration) and shows it per item. When a policy cannot be read, it learns the requirements from the first activation attempt.
+- **Step-up sign-in:** roles that need MFA or an authentication context open a Microsoft sign-in window. The activation continues once you finish.
+- **Marker:** a fixed string you choose is added to every justification. Activations in your audit logs that lack the marker were made outside the extension, so they stand out.
+- **Active view:** time remaining, deactivate early, renew, and cancel pending approval requests.
+- **Notifications:** a reminder before an activation expires (with a Renew button), and a notice when a request gets approved.
+- Popup and side panel. The theme follows your system. Settings, favourites and presets sync through your browser profile.
+
+## Install
+
+Requires Node.js 20 or later.
+
+```bash
+npm install
+npm run build        # Chrome: .output/chrome-mv3
+npm run build:edge   # Edge:   .output/edge-mv3
+```
+
+Then load it unpacked:
+
+1. Open `chrome://extensions` (or `edge://extensions`).
+2. Turn on **Developer mode**.
+3. Click **Load unpacked** and choose the `.output/chrome-mv3` (or `.output/edge-mv3`) folder.
+
+## First-time tenant setup
+
+The extension signs in with Microsoft's own public clients, so you do not need an app registration:
+
+- **Microsoft Graph PowerShell** (`14d82eec-204b-4c2f-b7e8-296a70dab67e`) for Entra roles and groups
+- **Microsoft Azure PowerShell** (`1950a258-227b-4e31-a9cf-717495945fc2`) for Azure resource roles
+
+Activating roles needs delegated permissions that only an administrator can consent to. A Global Administrator or Privileged Role Administrator grants them once for the whole tenant. Run this in PowerShell and tick **Consent on behalf of your organization** in the prompt:
+
+```powershell
+Connect-MgGraph -TenantId "<your-tenant>.onmicrosoft.com" -Scopes `
+  "RoleManagement.Read.Directory", "RoleEligibilitySchedule.Read.Directory", `
+  "RoleAssignmentSchedule.ReadWrite.Directory", "RoleManagementPolicy.Read.Directory", `
+  "PrivilegedEligibilitySchedule.Read.AzureADGroup", "PrivilegedAssignmentSchedule.ReadWrite.AzureADGroup", `
+  "RoleManagementPolicy.Read.AzureADGroup"
+```
+
+After that, every user can sign in from the extension.
+
+## Usage
+
+- **Sign in** from the popup. Pick the tenant in Settings first, or leave it on `organizations` to choose at sign-in.
+- **Activate** one item with its Activate button, or select several and click **Activate...** (dialog) or **Auto-elevate** (no questions asked).
+- **Presets:** create one from your selection in the Presets tab and give it a shortcut slot. Slots 1 to 3 default to `Alt+Shift+1` to `Alt+Shift+3`. Set the other slots at `chrome://extensions/shortcuts`. Shortcuts work while the browser has focus.
+- **Templates:** justifications support `{role}`, `{type}`, `{scope}`, `{preset}`, `{date}`, `{time}`, `{user}`, `{upn}` and `{ticket}`.
+- **Marker:** set it in Settings, or click Generate for a random one. It is never cut off. If the justification gets too long (PIM allows 500 characters), the text is shortened instead.
+
+## How it works
+
+- Sign-in uses the OAuth 2.0 authorization code flow with PKCE in a small popup window. The popup uses your existing browser session, so single sign-on and Conditional Access apply as usual.
+- The refresh token is stored encrypted (AES-GCM with a non-extractable key in IndexedDB). Access tokens stay in memory-backed session storage.
+- Microsoft's token endpoint rejects requests that carry an `Origin` header from clients that are not registered as single-page apps. The extension removes that header from its own token requests with a `declarativeNetRequest` session rule.
+- Everything runs in the background service worker, so an activation keeps going when the popup closes for a sign-in window.
+
+## Troubleshooting
+
+- **"Access denied. Admin consent for the PIM permissions may be missing."** Run the consent step above.
+- **Requirements show a "?".** Reading PIM policies needs a directory reader role. Without one, the extension learns each requirement from the first activation and remembers it.
+- **"Microsoft refused the token request because the browser added an Origin header."** Your browser did not apply the header rule. Create your own app registration instead: a public client with the redirect URIs `https://login.microsoftonline.com/common/oauth2/nativeclient` (Graph) and `http://localhost` (Azure), plus the same delegated permissions. Enter its client id under Settings, Advanced.
+- **Test token refresh** in Settings shows whether silent token renewal works for Graph and Azure.
+
+## Development
+
+```bash
+npm run dev                          # Chrome with hot reload
+npm run dev:edge                     # Edge with hot reload
+npm run check                        # Type check (TypeScript and Svelte)
+npm test                             # Unit tests
+npx vitest run tests/policy.test.ts  # One test file
+```
+
+## License
+
+MIT
