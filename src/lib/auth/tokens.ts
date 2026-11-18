@@ -2,15 +2,16 @@ import { browser } from 'wxt/browser';
 import type { Account } from '../model';
 import { loadSettings, type Settings } from '../settings';
 import { interactiveAuthorize } from './authorize';
+import { explainAuthError } from './hints';
 import { decodeJwt, type JwtClaims } from './jwt';
 import { installOriginRule, isOriginError, type OriginRuleMode } from './origin-rule';
 import { vaultClear, vaultGet, vaultSet } from './vault';
 
+/** Only what PIM needs. The account comes from the ID token, so there is no User.Read. */
 const SCOPES = [
   'openid',
   'profile',
   'offline_access',
-  'User.Read',
   'RoleManagement.Read.Directory',
   'RoleEligibilitySchedule.Read.Directory',
   'RoleAssignmentSchedule.ReadWrite.Directory',
@@ -42,7 +43,7 @@ export class TokenError extends Error {
     public readonly error: string,
     public readonly description: string,
   ) {
-    super(description.split('\r\n')[0] || error);
+    super(explainAuthError(description.split('\r\n')[0] || error));
     this.name = 'TokenError';
   }
 
@@ -137,6 +138,8 @@ async function postToken(tenant: string, body: Record<string, string>): Promise<
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(body).toString(),
       credentials: 'omit',
+      // The token endpoint answers directly. A redirect would take the refresh token somewhere else.
+      redirect: 'error',
     });
     const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (res.ok) return json as unknown as TokenResponse;

@@ -5,16 +5,19 @@ import { browser } from 'wxt/browser';
  * is registered as a single-page app (AADSTS9002326 / AADSTS9002327). The first-party clients this
  * extension uses are native clients, so the Origin header that Chrome adds to the service worker's
  * fetch has to be removed. Origin is a forbidden fetch header, so a declarativeNetRequest session
- * rule does it instead. The rule only matches POSTs to the Microsoft login host that come from
- * outside any tab.
+ * rule does it instead. The rule only matches POSTs to the token endpoint that come from outside
+ * any tab.
  */
 const RULE_ID = 9001;
+
+/** The v2 token endpoint of any tenant. */
+export const TOKEN_URL_FILTER = '|https://login.microsoftonline.com/*/oauth2/v2.0/token|';
 
 export type OriginRuleMode = 'extension-only' | 'no-tab';
 
 export async function installOriginRule(mode: OriginRuleMode = 'extension-only'): Promise<void> {
   const condition: Record<string, unknown> = {
-    urlFilter: '|https://login.microsoftonline.com/',
+    urlFilter: TOKEN_URL_FILTER,
     resourceTypes: ['xmlhttprequest'],
     requestMethods: ['post'],
     tabIds: [-1],

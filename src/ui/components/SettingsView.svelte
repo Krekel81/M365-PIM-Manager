@@ -2,7 +2,7 @@
   import { browser } from 'wxt/browser';
   import { untrack } from 'svelte';
   import type { Diagnosis } from '@/lib/messaging';
-  import { DEFAULT_SETTINGS, type Settings } from '@/lib/settings';
+  import { DEFAULT_SETTINGS, isMultiTenantAlias, signInProblem, type Settings } from '@/lib/settings';
   import { buildJustification } from '@/lib/template';
   import { POPUP_DEFAULT, POPUP_MAX, POPUP_MIN } from '@/lib/popup-size';
   import { app } from '../state.svelte';
@@ -43,8 +43,20 @@
     form.marker = `[PIMX-${[...bytes].map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase()}]`;
   }
 
+  // An app registration of your own is single tenant unless it was made multi tenant on purpose.
+  const needsTenant = $derived(
+    form.graphClientId.trim() !== DEFAULT_SETTINGS.graphClientId && isMultiTenantAlias(form.tenant.trim() || DEFAULT_SETTINGS.tenant),
+  );
+
   async function save(e: SubmitEvent) {
     e.preventDefault();
+    const problem = signInProblem(form);
+    if (problem) {
+      // The client fields live in the advanced section.
+      if (problem.field !== 'tenant') advanced = true;
+      app.flash(problem.message, true);
+      return;
+    }
     const tenantBefore = app.sync.settings.tenant;
     await app.save('settings', { ...$state.snapshot(form) });
     // Show what was stored, for example the default again for an emptied number field.
@@ -81,7 +93,11 @@
     <label>
       Tenant
       <input type="text" bind:value={form.tenant} placeholder="contoso.onmicrosoft.com or tenant id" />
-      <small class="muted">Use "organizations" to choose at sign-in.</small>
+      {#if needsTenant}
+        <small class="warn-text">Your own app registration needs your tenant ID or domain here, unless it is multi tenant.</small>
+      {:else}
+        <small class="muted">Use "organizations" to choose at sign-in.</small>
+      {/if}
     </label>
   </section>
 
@@ -190,8 +206,9 @@
     <button type="button" class="link" onclick={() => (advanced = !advanced)}>{advanced ? 'Hide' : 'Show'} advanced</button>
     {#if advanced}
       <p class="muted small">
-        Change these only to use your own app registration. It must be a public client with the redirect URI below and the
-        same delegated permissions.
+        Change these only to use your own app registration. Register the redirect URI below under Mobile and desktop
+        applications, give the app the same delegated permissions, and enter your tenant above. The redirect URI has to be
+        on login.microsoftonline.com.
       </p>
       <label>Client id <input type="text" bind:value={form.graphClientId} /></label>
       <label>Redirect URI <input type="text" bind:value={form.graphRedirectUri} /></label>

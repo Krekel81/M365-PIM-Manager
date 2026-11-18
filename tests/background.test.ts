@@ -69,8 +69,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Sends a message the way the popup does and returns the background's answer. */
-const send = (message: unknown) => fakeBrowser.runtime.sendMessage(message);
+type Sender = { id?: string; url?: string; tab?: { id: number } };
+
+/** The popup as the background sees it: a page of this extension. */
+const popup = (): Sender => ({ id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL('/popup.html') });
+
+/**
+ * Sends a message the way a page of the extension does and returns the background's answer. The
+ * fake sendMessage leaves the sender empty, so this triggers the listener with a real one.
+ */
+async function send(message: unknown, sender: Sender = popup()): Promise<unknown> {
+  let respond: (value: unknown) => void = () => undefined;
+  const answer = new Promise((resolve) => (respond = resolve));
+  // A listener returns true when it will answer later.
+  const handled: unknown[] = await fakeBrowser.runtime.onMessage.trigger(message, sender as never, respond);
+  return handled.some((r) => r === true) ? answer : undefined;
+}
 
 /** Lets the work a listener started without waiting for it run to the end. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -174,6 +188,36 @@ describe('messages', () => {
   it('leaves messages that are not requests unanswered', async () => {
     for (const message of ['ping', null, 42, { kind: 'refresh' }]) expect(await send(message)).toBeUndefined();
     expect(service.refresh).not.toHaveBeenCalled();
+  });
+
+  it('answers the side panel and the manager tab like the popup', async () => {
+    for (const page of ['/sidepanel.html', '/manager.html?view=active']) {
+      const sender = { id: fakeBrowser.runtime.id, url: fakeBrowser.runtime.getURL(page), tab: { id: 7 } };
+      expect(await send({ type: 'refresh' }, sender)).toEqual({ ok: true, value: SNAPSHOT });
+    }
+    expect(service.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores requests from anything but its own pages', async () => {
+    const own = fakeBrowser.runtime.id;
+    const strangers: Sender[] = [
+      {},
+      { id: own },
+      { id: 'another-extension', url: 'chrome-extension://another-extension/popup.html' },
+      { id: 'another-extension', url: fakeBrowser.runtime.getURL('/popup.html') },
+      { id: own, url: 'https://evil.example/', tab: { id: 3 } },
+      { id: own, url: `https://evil.example/?${fakeBrowser.runtime.getURL('/')}` },
+      { id: own, url: `chrome-extension://${own}.evil.example/popup.html` },
+    ];
+    const requests = [{ type: 'activate', inputs: INPUTS }, { type: 'signOut' }, { type: 'refresh', force: true }, { type: 'openTab' }];
+    for (const sender of strangers) {
+      for (const request of requests) expect(await send(request, sender)).toBeUndefined();
+    }
+    await settle();
+    expect(service.activateMany).not.toHaveBeenCalled();
+    expect(service.refresh).not.toHaveBeenCalled();
+    expect(auth.signOut).not.toHaveBeenCalled();
+    expect(managerTab.openManagerTab).not.toHaveBeenCalled();
   });
 });
 

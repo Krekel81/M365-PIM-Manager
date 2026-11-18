@@ -5,6 +5,50 @@ import type { ItemPref, Preset } from './model';
 export const GRAPH_POWERSHELL_CLIENT_ID = '14d82eec-204b-4c2f-b7e8-296a70dab67e';
 export const NATIVE_CLIENT_REDIRECT = 'https://login.microsoftonline.com/common/oauth2/nativeclient';
 
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A tenant id, a domain such as contoso.onmicrosoft.com, "organizations" or "common". */
+const TENANT = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i;
+
+export const isTenant = (value: string): boolean => TENANT.test(value);
+export const isClientId = (value: string): boolean => GUID.test(value);
+
+/**
+ * True for a redirect URI on the Microsoft login host. Sign-in reads the redirect from the URL of
+ * the sign-in tab, and the extension can only read URLs on the hosts it has access to.
+ */
+export function isLoginRedirect(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.host === 'login.microsoftonline.com' && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+/** True for a tenant value that picks the organization at sign-in, which a single tenant app does not allow. */
+export function isMultiTenantAlias(tenant: string): boolean {
+  return ['organizations', 'common'].includes(tenant.trim().toLowerCase());
+}
+
+type SignInFields = Pick<Settings, 'tenant' | 'graphClientId' | 'graphRedirectUri'>;
+
+/** Why the sign-in settings cannot be used, or null when they can. An empty field falls back to its default. */
+export function signInProblem(s: SignInFields): { field: keyof SignInFields; message: string } | null {
+  const tenant = s.tenant.trim();
+  const clientId = s.graphClientId.trim();
+  const redirect = s.graphRedirectUri.trim();
+  if (tenant && !isTenant(tenant)) {
+    return { field: 'tenant', message: 'Tenant must be a tenant ID, a domain such as contoso.onmicrosoft.com, or "organizations".' };
+  }
+  if (clientId && !isClientId(clientId)) {
+    return { field: 'graphClientId', message: 'Client id must be the application (client) ID of the app registration, a GUID.' };
+  }
+  if (redirect && !isLoginRedirect(redirect)) {
+    return { field: 'graphRedirectUri', message: `Redirect URI must be on https://login.microsoftonline.com, such as ${NATIVE_CLIENT_REDIRECT}.` };
+  }
+  return null;
+}
+
 export interface Settings {
   /** Tenant id or domain. "organizations" lets the user pick at sign-in. */
   tenant: string;
@@ -39,18 +83,22 @@ export const DEFAULT_SETTINGS: Settings = {
 
 /**
  * Fills in defaults and repairs values that would break sign-in or scheduling, such as an empty
- * tenant, an emptied number field or a value synced from an older version.
+ * tenant, an emptied number field or a value synced from an older version. A sign-in value that is
+ * not valid falls back to the default, so it never reaches a sign-in URL.
  */
 export function sanitizeSettings(raw: Partial<Settings> | null | undefined): Settings {
   const s = { ...DEFAULT_SETTINGS, ...(raw ?? {}) } as Settings;
   const text = (v: unknown, fallback: string) => (typeof v === 'string' ? v : fallback);
-  const required = (v: unknown, fallback: string) => text(v, '').trim() || fallback;
+  const required = (v: unknown, fallback: string, valid: (value: string) => boolean) => {
+    const value = text(v, '').trim();
+    return value && valid(value) ? value : fallback;
+  };
   const minutes = (v: unknown, fallback: number) =>
     typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : fallback;
   return {
-    tenant: required(s.tenant, DEFAULT_SETTINGS.tenant),
-    graphClientId: required(s.graphClientId, DEFAULT_SETTINGS.graphClientId),
-    graphRedirectUri: required(s.graphRedirectUri, DEFAULT_SETTINGS.graphRedirectUri),
+    tenant: required(s.tenant, DEFAULT_SETTINGS.tenant, isTenant),
+    graphClientId: required(s.graphClientId, DEFAULT_SETTINGS.graphClientId, isClientId),
+    graphRedirectUri: required(s.graphRedirectUri, DEFAULT_SETTINGS.graphRedirectUri, isLoginRedirect),
     template: text(s.template, DEFAULT_SETTINGS.template),
     marker: text(s.marker, DEFAULT_SETTINGS.marker),
     markerPosition: s.markerPosition === 'prefix' ? 'prefix' : 'suffix',

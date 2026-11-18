@@ -1,23 +1,41 @@
 import { defineConfig } from 'wxt';
 
+/** The only hosts the extension talks to: Microsoft sign-in and Microsoft Graph. */
+const MICROSOFT = ['https://login.microsoftonline.com', 'https://graph.microsoft.com'];
+
+/**
+ * Policy for the extension pages and the service worker. Scripts only come from the extension and
+ * requests only go to Microsoft, so injected markup could neither run code nor send a token
+ * anywhere else. The dev server also needs its own origin, which WXT adds to script-src itself.
+ */
+export function extensionPagesCsp(dev = false): string {
+  const local = dev ? ['http://localhost:*', 'ws://localhost:*'] : [];
+  const directives = [
+    ["default-src 'self'"],
+    ["script-src 'self'"],
+    ["object-src 'none'"],
+    ["base-uri 'none'"],
+    ["form-action 'none'"],
+    ["connect-src 'self'", ...MICROSOFT, ...local],
+    ["img-src 'self'", ...local],
+    ["style-src 'self' 'unsafe-inline'", ...local],
+  ];
+  return `${directives.map((d) => d.join(' ')).join('; ')};`;
+}
+
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-svelte'],
-  manifest: {
+  manifest: ({ command }) => ({
     name: 'M365 PIM Manager',
     description: 'Activate Microsoft Entra PIM roles and PIM for Groups from one place.',
-    permissions: [
-      'storage',
-      'alarms',
-      'notifications',
-      'tabs',
-      'sidePanel',
-      'declarativeNetRequestWithHostAccess',
-    ],
-    host_permissions: [
-      'https://login.microsoftonline.com/*',
-      'https://graph.microsoft.com/*',
-    ],
+    // runtime.getContexts and sidePanel.open need Chrome 116.
+    minimum_chrome_version: '116',
+    // No "tabs": the sign-in window redirects to the Microsoft login host, whose URLs the host
+    // permission already lets the extension read.
+    permissions: ['storage', 'alarms', 'notifications', 'sidePanel', 'declarativeNetRequestWithHostAccess'],
+    host_permissions: MICROSOFT.map((host) => `${host}/*`),
+    content_security_policy: { extension_pages: extensionPagesCsp(command === 'serve') },
     action: {
       default_title: 'M365 PIM Manager',
     },
@@ -37,5 +55,5 @@ export default defineConfig({
       'preset-9': { description: 'Run preset slot 9' },
       'preset-10': { description: 'Run preset slot 10' },
     },
-  },
+  }),
 });

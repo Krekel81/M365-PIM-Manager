@@ -3,7 +3,7 @@
  * module.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { isOriginError } from '@/lib/auth/origin-rule';
+import { isOriginError, TOKEN_URL_FILTER } from '@/lib/auth/origin-rule';
 import { fakes } from './helpers/fake-apis';
 import { installFetch, json, type FetchMock } from './helpers/fetch';
 import { fakeJwt, USER_CLAIMS } from './helpers/jwt';
@@ -48,6 +48,37 @@ describe('isOriginError', () => {
   });
 });
 
+/** Reads a declarativeNetRequest urlFilter the way Chrome does, for the parts the rule uses. */
+function filterMatches(filter: string, url: string): boolean {
+  const body = filter.replace(/^\|/, '').replace(/\|$/, '');
+  const pattern = body
+    .split('*')
+    .map((part) => part.replace(/[.+?^${}()[\]\\/]/g, '\\$&'))
+    .join('.*');
+  return new RegExp(`${filter.startsWith('|') ? '^' : ''}${pattern}${filter.endsWith('|') ? '$' : ''}`).test(url);
+}
+
+describe('token URL filter', () => {
+  it('covers the token endpoint of every tenant form the settings allow', () => {
+    for (const tenant of ['organizations', 'common', 'contoso.onmicrosoft.com', '72f988bf-86f1-41af-91ab-2d7cd011db47']) {
+      expect(filterMatches(TOKEN_URL_FILTER, `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`)).toBe(true);
+    }
+  });
+
+  it('leaves the sign-in pages and every other host alone', () => {
+    for (const url of [
+      'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize?client_id=x',
+      'https://login.microsoftonline.com/common/oauth2/nativeclient?code=abc',
+      'https://login.microsoftonline.com/organizations/oauth2/v2.0/token?x=1',
+      'https://login.microsoftonline.com/organizations/oauth2/token',
+      'https://graph.microsoft.com/v1.0/me',
+      'https://evil.example/https://login.microsoftonline.com/x/oauth2/v2.0/token',
+    ]) {
+      expect(filterMatches(TOKEN_URL_FILTER, url)).toBe(false);
+    }
+  });
+});
+
 describe('Origin header rule', () => {
   it('installs a rule for the extension before the first token request, once', async () => {
     const { getToken } = await freshTokens();
@@ -58,7 +89,7 @@ describe('Origin header rule', () => {
     expect(rules).toHaveLength(1);
     expect(rules[0].removeRuleIds).toEqual([9001]);
     expect(rules[0].addRules[0].condition).toMatchObject({
-      urlFilter: '|https://login.microsoftonline.com/',
+      urlFilter: TOKEN_URL_FILTER,
       requestMethods: ['post'],
       tabIds: [-1],
       initiatorDomains: ['test-extension-id'],

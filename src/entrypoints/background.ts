@@ -70,7 +70,9 @@ export default defineBackground(() => {
   // A job the previous service worker was running when it stopped will not finish anymore.
   void settleInterruptedJob().catch(() => undefined);
 
-  browser.runtime.onMessage.addListener((message: unknown, _sender, sendResponse: (r: unknown) => void) => {
+  browser.runtime.onMessage.addListener((message: unknown, sender, sendResponse: (r: unknown) => void) => {
+    // Only the extension's own pages send requests. It has no content scripts.
+    if (sender.id !== browser.runtime.id || !sender.url?.startsWith(browser.runtime.getURL('/'))) return false;
     const request = message as Request;
     if (!request || typeof request !== 'object' || !('type' in request)) return false;
     void envelope(() => handle(request)).then(sendResponse);

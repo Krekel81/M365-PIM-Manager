@@ -37,6 +37,32 @@ describe('api', () => {
     expect(urlOf(fetchMock, 0)).toBe('https://graph.microsoft.com/v1.0/next?$skiptoken=1');
   });
 
+  it('sends no cookies and refuses redirects, so the token stays with Graph', async () => {
+    fetchMock.mockResolvedValueOnce(json({}));
+    await api('/me');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'omit', redirect: 'error' });
+  });
+
+  it('never sends the token to another host, whatever a response links to', async () => {
+    for (const url of [
+      'https://evil.example/v1.0/me',
+      'https://graph.microsoft.com.evil.example/v1.0/me',
+      'https://graph.microsoft.com@evil.example/v1.0/me',
+      'https://graph.microsoft.com:8443/v1.0/me',
+      'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+    ]) {
+      await expect(api(url)).rejects.toThrow('Refused to send the Graph token to another host.');
+    }
+    expect(tokenMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('treats a relative path as a Graph path', async () => {
+    fetchMock.mockResolvedValueOnce(json({}));
+    await api('/roleManagement/directory/roleEligibilityScheduleInstances?$filter=principalId eq \'x\'');
+    expect(urlOf(fetchMock, 0).startsWith(`${GRAPH}/roleManagement/`)).toBe(true);
+  });
+
   it('sends a JSON body', async () => {
     fetchMock.mockResolvedValueOnce(json({ id: 'r1', status: 'Provisioned' }, 201));
     const out = await api('/requests', { method: 'POST', body: { action: 'selfActivate' } });
@@ -190,6 +216,13 @@ describe('listAll', () => {
       'https://graph.microsoft.com/v1.0/p3',
     ]);
     expect(tokenMock).toHaveBeenCalledWith(expect.objectContaining({ interactive: false }));
+  });
+
+  it('refuses a next link that leads away from Graph', async () => {
+    fetchMock.mockResolvedValueOnce(json({ value: [1], '@odata.nextLink': 'https://evil.example/v1.0/p2' }));
+    await expect(listAll('/items')).rejects.toThrow('Refused to send the Graph token to another host.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(tokenMock).toHaveBeenCalledTimes(1);
   });
 
   it('stops after 50 pages', async () => {

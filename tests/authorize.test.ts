@@ -4,7 +4,7 @@ import { AuthCancelledError, AuthorizeError, authorizeUrl, interactiveAuthorize,
 import { base64Url } from '../src/lib/auth/pkce';
 
 const REDIRECT = 'https://login.microsoftonline.com/common/oauth2/nativeclient';
-const OPTS: AuthorizeOptions = { tenant: 'organizations', clientId: 'client-1', redirectUri: REDIRECT, scopes: ['openid', 'User.Read'] };
+const OPTS: AuthorizeOptions = { tenant: 'organizations', clientId: 'client-1', redirectUri: REDIRECT, scopes: ['openid', 'RoleManagement.Read.Directory'] };
 
 /** Sign-in windows get ids from 100 and their tab the window id plus 1000. */
 function mockWindows() {
@@ -46,7 +46,7 @@ describe('interactiveAuthorize', () => {
       response_type: 'code',
       response_mode: 'query',
       redirect_uri: REDIRECT,
-      scope: 'openid User.Read',
+      scope: 'openid RoleManagement.Read.Directory',
       code_challenge_method: 'S256',
       claims: '{"x":1}',
       login_hint: 'a@b.c',
@@ -81,6 +81,22 @@ describe('interactiveAuthorize', () => {
     expect(error).toBeInstanceOf(AuthorizeError);
     expect(error).toMatchObject({ error: 'access_denied', message: 'AADSTS65004: User declined to consent.' });
     expect(remove).toHaveBeenCalledWith(100);
+  });
+
+  it('says how to fix an error that comes from the app registration', async () => {
+    const { create } = mockWindows();
+    const outcome = interactiveAuthorize(OPTS).catch((e: unknown) => e);
+    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    const state = openedUrl(create).searchParams.get('state') ?? '';
+    await redirect(1100, {
+      error: 'access_denied',
+      error_description: "AADSTS50105: Your administrator has configured the application 'M365 PIM Manager' to block users.",
+      state,
+    });
+    expect(await outcome).toMatchObject({
+      error: 'access_denied',
+      message: 'Your account is not assigned to this app. Ask an admin to assign you to its enterprise application. (AADSTS50105)',
+    });
   });
 
   it('rejects a response that belongs to another sign-in', async () => {
@@ -160,7 +176,7 @@ describe('authorize', () => {
           tenant: 'contoso.onmicrosoft.com',
           clientId: 'client',
           redirectUri: 'http://localhost',
-          scopes: ['openid', 'User.Read'],
+          scopes: ['openid', 'RoleManagement.Read.Directory'],
           claims: '{"access_token":{}}',
           loginHint: 'a@b.c',
         },
@@ -169,7 +185,7 @@ describe('authorize', () => {
       ),
     );
     expect(url.pathname).toBe('/contoso.onmicrosoft.com/oauth2/v2.0/authorize');
-    expect(url.searchParams.get('scope')).toBe('openid User.Read');
+    expect(url.searchParams.get('scope')).toBe('openid RoleManagement.Read.Directory');
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
     expect(url.searchParams.get('claims')).toBe('{"access_token":{}}');
     expect(url.searchParams.get('login_hint')).toBe('a@b.c');

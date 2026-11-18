@@ -31,6 +31,19 @@ vi.mock('@/lib/auth/vault', () => ({
 }));
 
 const TOKEN_URL = 'https://login.microsoftonline.com/organizations/oauth2/v2.0/token';
+/** Exactly what PIM needs. The account comes from the ID token, so there is no User.Read. */
+const PIM_SCOPES = [
+  'openid',
+  'profile',
+  'offline_access',
+  'RoleManagement.Read.Directory',
+  'RoleEligibilitySchedule.Read.Directory',
+  'RoleAssignmentSchedule.ReadWrite.Directory',
+  'RoleManagementPolicy.Read.Directory',
+  'PrivilegedEligibilitySchedule.Read.AzureADGroup',
+  'PrivilegedAssignmentSchedule.ReadWrite.AzureADGroup',
+  'RoleManagementPolicy.Read.AzureADGroup',
+];
 let fetchMock: FetchMock;
 
 function tokenResponse(opts: { access?: string; refresh?: string | null; id?: Record<string, unknown> | null; expiresIn?: number } = {}) {
@@ -73,6 +86,12 @@ describe('TokenError', () => {
     expect(new TokenError('invalid_grant', 'AADSTS70043: expired.\r\nTrace ID: 1').message).toBe('AADSTS70043: expired.');
     expect(new TokenError('invalid_grant', '').message).toBe('invalid_grant');
   });
+
+  it('says how to fix errors that come from the app registration', () => {
+    const error = new TokenError('invalid_request', 'AADSTS50194: Application is not configured as a multi-tenant application.\r\nTrace ID: 1');
+    expect(error.message).toBe('This app registration is single tenant. Enter your tenant ID or domain under Tenant in Settings. (AADSTS50194)');
+    expect(error.needsInteraction).toBe(false);
+  });
 });
 
 describe('getToken', () => {
@@ -90,10 +109,10 @@ describe('getToken', () => {
     expect(await getToken()).toBe('new-token');
 
     expect(String(fetchMock.mock.calls[0][0])).toBe(TOKEN_URL);
-    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', credentials: 'omit' });
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', credentials: 'omit', redirect: 'error' });
     const body = form(0);
     expect(body).toMatchObject({ client_id: GRAPH_POWERSHELL_CLIENT_ID, grant_type: 'refresh_token', refresh_token: 'rt-1' });
-    expect(body.scope.split(' ')).toEqual(expect.arrayContaining(['offline_access', 'RoleAssignmentSchedule.ReadWrite.Directory', 'PrivilegedAssignmentSchedule.ReadWrite.AzureADGroup']));
+    expect(body.scope.split(' ')).toEqual(PIM_SCOPES);
     expect(body).not.toHaveProperty('claims');
 
     expect(mocks.vault.get('rt:graph')).toBe('rt-2');
@@ -151,12 +170,14 @@ describe('getToken', () => {
       tenant: 'tenant-1',
       clientId: GRAPH_POWERSHELL_CLIENT_ID,
       redirectUri: NATIVE_CLIENT_REDIRECT,
-      scopes: expect.arrayContaining(['openid', 'User.Read']),
+      scopes: PIM_SCOPES,
       claims,
       loginHint: 'admin@contoso.com',
       prompt: undefined,
     });
     expect(form(0)).toMatchObject({ grant_type: 'authorization_code', code: 'code-1', code_verifier: 'verifier-1', redirect_uri: NATIVE_CLIENT_REDIRECT });
+    expect(form(0)).not.toHaveProperty('client_secret');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'omit', redirect: 'error' });
   });
 
   it('signs in again when the refresh token expired', async () => {
@@ -180,7 +201,11 @@ describe('getToken', () => {
   it('does not open a sign-in window for other token errors', async () => {
     mocks.vault.set('rt:graph', 'rt-1');
     fetchMock.mockResolvedValueOnce(json({ error: 'invalid_client', error_description: 'AADSTS7000218: bad client' }, 401));
-    await expect(getToken()).rejects.toMatchObject({ name: 'TokenError', error: 'invalid_client', message: 'AADSTS7000218: bad client' });
+    await expect(getToken()).rejects.toMatchObject({
+      name: 'TokenError',
+      error: 'invalid_client',
+      message: 'The app registration expects a client secret. Register the redirect URI under Mobile and desktop applications, not Web. (AADSTS7000218)',
+    });
     expect(mocks.authorize).not.toHaveBeenCalled();
   });
 

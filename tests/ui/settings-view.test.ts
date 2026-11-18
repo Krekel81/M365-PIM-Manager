@@ -8,6 +8,10 @@ import { app } from '@/ui/state.svelte';
 import { ACCOUNT } from '../helpers/items';
 import { button, cleanup, click, fakeBackground, render, resetApp, setChecked, setValue, settle, text } from '../helpers/ui';
 
+/** The application (client) ID of an app registration of your own. */
+const OWN_CLIENT = '6f1b8a52-93d4-4c7e-b0a1-5d2e9c3f7a48';
+const OWN_REDIRECT = 'https://login.microsoftonline.com/organizations/oauth2/nativeclient';
+
 const EDGE_ON_WINDOWS =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0';
 
@@ -325,10 +329,11 @@ describe('SettingsView', () => {
       click(button(v.target, 'Show advanced'));
       expect(v.field('Client id').value).toBe(GRAPH_POWERSHELL_CLIENT_ID);
       expect(v.field('Redirect URI').value).toBe(NATIVE_CLIENT_REDIRECT);
-      setValue(v.field('Client id'), 'my-client');
-      setValue(v.field('Redirect URI'), 'https://example.test/callback');
+      setValue(v.field('Client id'), ` ${OWN_CLIENT} `);
+      setValue(v.field('Redirect URI'), OWN_REDIRECT);
       await v.save();
-      expect(await storedSettings()).toMatchObject({ graphClientId: 'my-client', graphRedirectUri: 'https://example.test/callback' });
+      expect(await storedSettings()).toMatchObject({ graphClientId: OWN_CLIENT, graphRedirectUri: OWN_REDIRECT });
+      expect(v.field('Client id').value).toBe(OWN_CLIENT);
       click(button(v.target, 'Restore Microsoft client'));
       expect(v.field('Client id').value).toBe(GRAPH_POWERSHELL_CLIENT_ID);
       expect(v.field('Redirect URI').value).toBe(NATIVE_CLIENT_REDIRECT);
@@ -344,6 +349,100 @@ describe('SettingsView', () => {
       click(button(v.target, 'Show advanced'));
       click(button(v.target, 'Restore Microsoft client'));
       expect(v.field('Template').value).toBe('Draft');
+    });
+
+    it('refuses a client id that is not a GUID and shows where it is', async () => {
+      const v = view({ account: null });
+      click(button(v.target, 'Show advanced'));
+      setValue(v.field('Client id'), 'my-client');
+      setValue(v.field('Template'), 'Draft');
+      click(button(v.target, 'Hide advanced'));
+      await v.save();
+      expect(app.toast).toEqual({ text: 'Client id must be the application (client) ID of the app registration, a GUID.', error: true });
+      expect(v.field('Client id').value).toBe('my-client');
+      expect(await storedSettings()).toBeUndefined();
+      expect(app.sync.settings.template).toBe('Fix {role}');
+    });
+
+    it('refuses a redirect URI off the Microsoft sign-in host', async () => {
+      const v = view({ account: null });
+      click(button(v.target, 'Show advanced'));
+      for (const uri of [
+        'https://example.test/callback',
+        'http://login.microsoftonline.com/common/oauth2/nativeclient',
+        'https://login.microsoftonline.com.evil.example/common/oauth2/nativeclient',
+        'https://user:pass@login.microsoftonline.com/common/oauth2/nativeclient',
+        'urn:ietf:wg:oauth:2.0:oob',
+      ]) {
+        setValue(v.field('Redirect URI'), uri);
+        await v.save();
+        expect(app.toast).toEqual({
+          text: `Redirect URI must be on https://login.microsoftonline.com, such as ${NATIVE_CLIENT_REDIRECT}.`,
+          error: true,
+        });
+      }
+      expect(await storedSettings()).toBeUndefined();
+    });
+
+    it('warns that an own app registration needs the tenant', () => {
+      const v = view({ account: null });
+      const hint = () => v.field('Tenant').parentElement!.querySelector('small')!;
+      expect(text(hint())).toBe('Use "organizations" to choose at sign-in.');
+      expect(hint().classList.contains('warn-text')).toBe(false);
+      click(button(v.target, 'Show advanced'));
+      setValue(v.field('Client id'), OWN_CLIENT);
+      expect(text(hint())).toBe('Your own app registration needs your tenant ID or domain here, unless it is multi tenant.');
+      expect(hint().classList.contains('warn-text')).toBe(true);
+      for (const alias of ['common', ' Organizations ', '']) {
+        setValue(v.field('Tenant'), alias);
+        expect(hint().classList.contains('warn-text')).toBe(true);
+      }
+      setValue(v.field('Tenant'), 'contoso.onmicrosoft.com');
+      expect(hint().classList.contains('warn-text')).toBe(false);
+      setValue(v.field('Tenant'), 'organizations');
+      click(button(v.target, 'Restore Microsoft client'));
+      expect(hint().classList.contains('warn-text')).toBe(false);
+    });
+
+    it('saves an own app registration with its tenant', async () => {
+      const v = view({ account: null });
+      setValue(v.field('Tenant'), 'contoso.onmicrosoft.com');
+      click(button(v.target, 'Show advanced'));
+      setValue(v.field('Client id'), OWN_CLIENT);
+      await v.save();
+      expect(app.toast).toEqual({ text: 'Settings saved.', error: false });
+      expect(await storedSettings()).toMatchObject({
+        tenant: 'contoso.onmicrosoft.com',
+        graphClientId: OWN_CLIENT,
+        graphRedirectUri: NATIVE_CLIENT_REDIRECT,
+      });
+    });
+  });
+
+  describe('tenant', () => {
+    it('refuses a value that is not a tenant ID or domain', async () => {
+      const v = view({ settings: { tenant: 'contoso.com' } });
+      for (const tenant of ['contoso.com/../evil', 'https://contoso.com', 'contoso com', '-contoso.com', 'contoso.com?x=1']) {
+        setValue(v.field('Tenant'), tenant);
+        await v.save();
+        expect(app.toast).toEqual({
+          text: 'Tenant must be a tenant ID, a domain such as contoso.onmicrosoft.com, or "organizations".',
+          error: true,
+        });
+      }
+      expect(await storedSettings()).toBeUndefined();
+      expect(app.sync.settings.tenant).toBe('contoso.com');
+      expect(button(v.target, 'Hide advanced')).toBeNull();
+    });
+
+    it('accepts a tenant ID, a domain and the aliases', async () => {
+      const v = view({ account: null });
+      for (const tenant of ['72f988bf-86f1-41af-91ab-2d7cd011db47', 'contoso.onmicrosoft.com', 'common', 'organizations']) {
+        setValue(v.field('Tenant'), tenant);
+        await v.save();
+        expect(app.toast).toEqual({ text: 'Settings saved.', error: false });
+        expect((await storedSettings())?.tenant).toBe(tenant);
+      }
     });
   });
 });

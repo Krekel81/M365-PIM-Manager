@@ -3,6 +3,10 @@ import { fakeBrowser } from 'wxt/testing/fake-browser';
 import {
   DEFAULT_SETTINGS,
   GRAPH_POWERSHELL_CLIENT_ID,
+  isClientId,
+  isLoginRedirect,
+  isMultiTenantAlias,
+  isTenant,
   loadSettings,
   loadSyncState,
   NATIVE_CLIENT_REDIRECT,
@@ -10,8 +14,78 @@ import {
   onSyncChanged,
   sanitizeSettings,
   saveSync,
+  signInProblem,
   type Settings,
 } from '@/lib/settings';
+
+const OWN_CLIENT = '6f1b8a52-93d4-4c7e-b0a1-5d2e9c3f7a48';
+
+describe('sign-in values', () => {
+  it('accepts tenant IDs, domains and the aliases as a tenant', () => {
+    for (const tenant of ['72f988bf-86f1-41af-91ab-2d7cd011db47', 'contoso.onmicrosoft.com', 'contoso.com', 'organizations', 'common', 'a']) {
+      expect(isTenant(tenant)).toBe(true);
+    }
+  });
+
+  it('refuses anything that could change the sign-in URL as a tenant', () => {
+    for (const tenant of ['', ' contoso.com', 'contoso.com/', '../common', 'contoso.com?x=1', 'contoso.com#x', 'contoso com', 'https://contoso.com', '-contoso', 'contoso-', 'a'.repeat(254), 'conto%73o']) {
+      expect(isTenant(tenant)).toBe(false);
+    }
+  });
+
+  it('accepts only a GUID as the client id', () => {
+    expect(isClientId(GRAPH_POWERSHELL_CLIENT_ID)).toBe(true);
+    expect(isClientId(OWN_CLIENT.toUpperCase())).toBe(true);
+    for (const id of ['', 'my-client', `${OWN_CLIENT}x`, ` ${OWN_CLIENT}`, OWN_CLIENT.replace(/-/g, ''), '6f1b8a52-93d4-4c7e-b0a1-5d2e9c3f7a4g']) {
+      expect(isClientId(id)).toBe(false);
+    }
+  });
+
+  it('accepts a redirect URI only on the Microsoft sign-in host over HTTPS', () => {
+    expect(isLoginRedirect(NATIVE_CLIENT_REDIRECT)).toBe(true);
+    expect(isLoginRedirect('https://login.microsoftonline.com/organizations/oauth2/nativeclient')).toBe(true);
+    expect(isLoginRedirect('https://LOGIN.microsoftonline.com/common/oauth2/nativeclient')).toBe(true);
+    for (const uri of [
+      '',
+      'nativeclient',
+      'http://login.microsoftonline.com/common/oauth2/nativeclient',
+      'https://login.microsoftonline.com:8443/common/oauth2/nativeclient',
+      'https://login.microsoftonline.com.evil.example/common/oauth2/nativeclient',
+      'https://evil.example/login.microsoftonline.com',
+      'https://user@login.microsoftonline.com/common/oauth2/nativeclient',
+      'https://user:pass@login.microsoftonline.com/common/oauth2/nativeclient',
+      'chrome-extension://abc/callback.html',
+      'urn:ietf:wg:oauth:2.0:oob',
+    ]) {
+      expect(isLoginRedirect(uri)).toBe(false);
+    }
+  });
+
+  it('knows the tenant values that pick the organization at sign-in', () => {
+    for (const alias of ['organizations', 'common', ' Common ', 'ORGANIZATIONS']) expect(isMultiTenantAlias(alias)).toBe(true);
+    for (const tenant of ['consumers', 'contoso.com', '72f988bf-86f1-41af-91ab-2d7cd011db47', '']) expect(isMultiTenantAlias(tenant)).toBe(false);
+  });
+
+  it('names the first sign-in value that cannot be used', () => {
+    const fine = { tenant: 'contoso.com', graphClientId: OWN_CLIENT, graphRedirectUri: NATIVE_CLIENT_REDIRECT };
+    expect(signInProblem(fine)).toBeNull();
+    expect(signInProblem(DEFAULT_SETTINGS)).toBeNull();
+    expect(signInProblem({ tenant: ' ', graphClientId: '', graphRedirectUri: '  ' })).toBeNull();
+    expect(signInProblem({ ...fine, tenant: ' contoso.com ', graphClientId: ` ${OWN_CLIENT} ` })).toBeNull();
+    expect(signInProblem({ ...fine, tenant: 'contoso.com/x', graphClientId: 'bad' })).toEqual({
+      field: 'tenant',
+      message: 'Tenant must be a tenant ID, a domain such as contoso.onmicrosoft.com, or "organizations".',
+    });
+    expect(signInProblem({ ...fine, graphClientId: 'bad', graphRedirectUri: 'bad' })).toEqual({
+      field: 'graphClientId',
+      message: 'Client id must be the application (client) ID of the app registration, a GUID.',
+    });
+    expect(signInProblem({ ...fine, graphRedirectUri: 'https://example.test/callback' })).toEqual({
+      field: 'graphRedirectUri',
+      message: `Redirect URI must be on https://login.microsoftonline.com, such as ${NATIVE_CLIENT_REDIRECT}.`,
+    });
+  });
+});
 
 const broken = (values: Record<string, unknown>) => values as unknown as Partial<Settings>;
 
@@ -44,6 +118,22 @@ describe('sanitizeSettings', () => {
     expect(s.graphClientId).toBe(GRAPH_POWERSHELL_CLIENT_ID);
     expect(s.graphRedirectUri).toBe(NATIVE_CLIENT_REDIRECT);
     expect(sanitizeSettings({ tenant: ' ' }).tenant).toBe('organizations');
+  });
+
+  it('falls back to the defaults for sign-in values that are not valid', () => {
+    const s = sanitizeSettings({
+      tenant: 'contoso.com/../evil',
+      graphClientId: 'my-client',
+      graphRedirectUri: 'https://evil.example/callback',
+    });
+    expect(s.tenant).toBe('organizations');
+    expect(s.graphClientId).toBe(GRAPH_POWERSHELL_CLIENT_ID);
+    expect(s.graphRedirectUri).toBe(NATIVE_CLIENT_REDIRECT);
+  });
+
+  it('keeps valid sign-in values of an own app registration', () => {
+    const own = { tenant: 'contoso.onmicrosoft.com', graphClientId: OWN_CLIENT, graphRedirectUri: 'https://login.microsoftonline.com/organizations/oauth2/nativeclient' };
+    expect(sanitizeSettings(own)).toMatchObject(own);
   });
 
   it('replaces values of the wrong type', () => {

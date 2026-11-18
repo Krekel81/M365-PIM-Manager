@@ -1,4 +1,5 @@
 import { browser } from 'wxt/browser';
+import { explainAuthError } from './hints';
 import { createPkce, randomString } from './pkce';
 
 export interface AuthorizeOptions {
@@ -29,7 +30,7 @@ export class AuthorizeError extends Error {
     public readonly error: string,
     description: string,
   ) {
-    super(description || error);
+    super(explainAuthError(description || error));
     this.name = 'AuthorizeError';
   }
 }

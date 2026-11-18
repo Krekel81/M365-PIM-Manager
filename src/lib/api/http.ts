@@ -13,15 +13,19 @@ export class ApiError extends Error {
   }
 }
 
-export const GRAPH = 'https://graph.microsoft.com/v1.0';
+const GRAPH_ORIGIN = 'https://graph.microsoft.com';
+export const GRAPH = `${GRAPH_ORIGIN}/v1.0`;
 
 export interface RequestOptions extends TokenOptions {
   method?: string;
   body?: unknown;
 }
 
+/** Makes a Graph path absolute. The token only goes to Microsoft Graph, whatever a response links to. */
 function absolute(url: string): string {
-  return url.startsWith('https://') ? url : `${GRAPH}${url}`;
+  const full = url.startsWith('https://') ? url : `${GRAPH}${url}`;
+  if (new URL(full).origin !== GRAPH_ORIGIN) throw new Error('Refused to send the Graph token to another host.');
+  return full;
 }
 
 const THROTTLE_RETRIES = 2;
@@ -53,6 +57,9 @@ export async function api<T = unknown>(url: string, opts: RequestOptions = {}): 
         ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      credentials: 'omit',
+      // Graph answers these calls directly. A redirect could take the token to another host.
+      redirect: 'error',
     });
     if (res.status === 401 && !renewed && !res.headers.get('www-authenticate')?.includes('claims=')) {
       renewed = true;
