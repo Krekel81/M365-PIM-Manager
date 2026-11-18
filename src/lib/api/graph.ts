@@ -65,6 +65,14 @@ interface PolicyAssignment {
   policy?: { rules?: PolicyRule[] };
 }
 
+/**
+ * True when an assignment schedule instance comes from a PIM activation. Directory roles return
+ * "Activated" and PIM for Groups returns "activated", so compare without case.
+ */
+export function isActivation(assignmentType: string | undefined): boolean {
+  return assignmentType?.toLowerCase() === 'activated';
+}
+
 export function entraKey(roleDefinitionId: string, directoryScopeId: string): string {
   return `entra:${roleDefinitionId.toLowerCase()}:${directoryScopeId || '/'}`;
 }
@@ -117,7 +125,7 @@ export async function loadEntra(): Promise<{ items: EligibleItem[]; active: Acti
     state: 'active',
     startDateTime: i.startDateTime,
     endDateTime: i.endDateTime,
-    permanent: i.assignmentType !== 'Activated',
+    permanent: !isActivation(i.assignmentType),
   }));
   for (const r of requests.filter(isPending)) {
     if (!r.roleDefinitionId || r.action === 'selfDeactivate') continue;
@@ -170,7 +178,7 @@ export async function loadGroups(): Promise<{ items: EligibleItem[]; active: Act
     state: 'active',
     startDateTime: i.startDateTime,
     endDateTime: i.endDateTime,
-    permanent: i.assignmentType !== 'Activated',
+    permanent: !isActivation(i.assignmentType),
   }));
   for (const r of requests.filter(isPending)) {
     if (!r.groupId || !r.accessId || r.action === 'selfDeactivate') continue;
