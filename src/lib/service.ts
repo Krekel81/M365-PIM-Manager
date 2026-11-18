@@ -8,6 +8,7 @@ import {
   activateGraph,
   cancelGraphRequest,
   deactivateGraph,
+  findActivation,
   loadEntra,
   loadEntraPolicies,
   loadGroupPolicies,
@@ -32,7 +33,7 @@ import type {
 import { defaultDuration, reactivationInput } from './duration';
 import { loadSyncState } from './settings';
 import { sortItems } from './sorting';
-import { buildJustification } from './template';
+import { buildJustification, withMarker } from './template';
 
 const POLICY_TTL_MS = 60 * 60 * 1000;
 
@@ -393,13 +394,26 @@ async function itemAndAccount(key: string) {
 }
 
 async function deactivateItem(item: EligibleItem, principalId: string): Promise<void> {
+  const { settings } = await loadSyncState();
+  const justification = withMarker(
+    `Deactivated ${item.name} via M365 PIM Manager`,
+    settings.marker,
+    settings.markerPosition,
+  );
   try {
-    await deactivateGraph(principalId, item);
+    await deactivateGraph(principalId, item, justification);
   } catch (e) {
-    if (e instanceof ApiError && classifyActivationError(e.code, e.message).kind === 'tooSoon') {
-      throw new Error('PIM only allows deactivation 5 minutes after activation. Try again shortly.');
+    if (!(e instanceof ApiError)) throw e;
+    const kind = classifyActivationError(e.code, e.message).kind;
+    if (kind === 'tooSoon') throw new Error('PIM only allows deactivation 5 minutes after activation. Try again shortly.');
+    if (kind !== 'notFound') throw new Error(`${e.message}${e.code ? ` (${e.code})` : ''}`);
+    // PIM could not match the assignment. Ask it what is active right now and act on that.
+    const current = await findActivation(item);
+    if (!current) return;
+    if (!current.principalId || current.principalId === principalId) {
+      throw new Error(`PIM could not find the activation to deactivate (${e.code || 'not found'}).`);
     }
-    throw e;
+    await deactivateGraph(current.principalId, item, justification);
   }
 }
 

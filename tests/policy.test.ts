@@ -84,6 +84,8 @@ describe('activation errors', () => {
     expect(classifyActivationError(code, msg('ExpirationRule')).kind).toBe('duration');
     expect(classifyActivationError('RoleAssignmentExists', 'The Role assignment already exists.').kind).toBe('alreadyActive');
     expect(classifyActivationError('ActiveDurationTooShort', '').kind).toBe('tooSoon');
+    expect(classifyActivationError('RoleAssignmentDoesNotExist', 'The Role assignment does not exist.').kind).toBe('notFound');
+    expect(classifyActivationError('', 'The Role assignment does not exist.').kind).toBe('notFound');
     expect(classifyActivationError('Weird', 'Something else').kind).toBe('other');
   });
 

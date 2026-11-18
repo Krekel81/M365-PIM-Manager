@@ -24,6 +24,7 @@ interface EntraEligibility {
 }
 
 interface EntraAssignmentInstance {
+  principalId?: string;
   roleDefinitionId: string;
   directoryScopeId: string;
   startDateTime: string | null;
@@ -52,6 +53,7 @@ interface GroupEligibility {
 }
 
 interface GroupAssignmentInstance {
+  principalId?: string;
   groupId: string;
   accessId: 'member' | 'owner';
   startDateTime: string | null;
@@ -304,7 +306,17 @@ export async function activateGraph(r: ActivateRequest, opts: RequestOptions): P
   });
 }
 
-export async function deactivateGraph(principalId: string, item: EligibleItem, opts: RequestOptions = {}): Promise<void> {
+/**
+ * Sends a selfDeactivate request. PIM for Groups documents scheduleInfo as required, so both kinds
+ * send a start time and a justification.
+ */
+export async function deactivateGraph(
+  principalId: string,
+  item: EligibleItem,
+  justification: string,
+  opts: RequestOptions = {},
+): Promise<void> {
+  const scheduleInfo = { startDateTime: new Date().toISOString() };
   if (item.kind === 'entra') {
     await api(`${RM}/roleAssignmentScheduleRequests`, {
       ...opts,
@@ -314,6 +326,8 @@ export async function deactivateGraph(principalId: string, item: EligibleItem, o
         principalId,
         roleDefinitionId: item.roleDefinitionId,
         directoryScopeId: item.scope,
+        justification,
+        scheduleInfo,
       },
     });
     return;
@@ -321,8 +335,36 @@ export async function deactivateGraph(principalId: string, item: EligibleItem, o
   await api(`${PAG}/assignmentScheduleRequests`, {
     ...opts,
     method: 'POST',
-    body: { action: 'selfDeactivate', accessId: item.accessId, principalId, groupId: item.scope },
+    body: {
+      action: 'selfDeactivate',
+      accessId: item.accessId,
+      principalId,
+      groupId: item.scope,
+      justification,
+      scheduleInfo,
+    },
   });
+}
+
+/**
+ * Finds the running PIM activation for an item, as Microsoft reports it right now. Returns the
+ * principal that holds it, or null when nothing is activated any more.
+ */
+export async function findActivation(item: EligibleItem): Promise<{ principalId?: string } | null> {
+  if (item.kind === 'entra') {
+    const instances = await listAll<EntraAssignmentInstance>(`${RM}/roleAssignmentScheduleInstances/${ME}`, {
+      interactive: false,
+    });
+    const hit = instances.find(
+      (i) => entraKey(i.roleDefinitionId, i.directoryScopeId) === item.key && isActivation(i.assignmentType),
+    );
+    return hit ? { principalId: hit.principalId } : null;
+  }
+  const instances = await listAll<GroupAssignmentInstance>(`${PAG}/assignmentScheduleInstances/${ME}`, {
+    interactive: false,
+  });
+  const hit = instances.find((i) => groupKey(i.groupId, i.accessId) === item.key && isActivation(i.assignmentType));
+  return hit ? { principalId: hit.principalId } : null;
 }
 
 export async function cancelGraphRequest(item: EligibleItem, requestId: string): Promise<void> {

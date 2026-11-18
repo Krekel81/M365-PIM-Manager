@@ -66,6 +66,7 @@ export type ActivationProblem =
   | { kind: 'alreadyActive' }
   | { kind: 'pendingExists' }
   | { kind: 'tooSoon' }
+  | { kind: 'notFound' }
   | { kind: 'other' };
 
 /** Finds an authentication context claim value (c1 to c99) in an error message or claims challenge. */
@@ -102,6 +103,7 @@ export function classifyActivationError(code: string, message: string, authentic
   if (/RoleAssignmentExists|AlreadyExists|already (exists|active)/i.test(text)) return { kind: 'alreadyActive' };
   if (/PendingRoleAssignmentRequest|RoleAssignmentRequestExisting|pending request/i.test(text)) return { kind: 'pendingExists' };
   if (/ActiveDurationTooShort/i.test(text)) return { kind: 'tooSoon' };
+  if (/RoleAssignmentDoesNotExist|assignment does not exist/i.test(text)) return { kind: 'notFound' };
   return { kind: 'other' };
 }
 
