@@ -62,7 +62,8 @@
     await app.call({ type: 'signIn' }, { success: 'Signed in.' });
   }
 
-  // Resize grip. Uses screen coordinates, because the popup window itself moves when it grows.
+  // Resize grip in the bottom left corner: dragging left widens, dragging down makes it taller.
+  // Uses screen coordinates, because the popup window itself moves when it grows.
   let drag: { x: number; y: number; width: number; height: number } | null = null;
 
   function gripDown(e: PointerEvent) {
@@ -74,7 +75,7 @@
 
   function gripMove(e: PointerEvent) {
     if (!drag) return;
-    app.resizePopup({ width: drag.width + e.screenX - drag.x, height: drag.height + e.screenY - drag.y });
+    app.resizePopup({ width: drag.width - (e.screenX - drag.x), height: drag.height + e.screenY - drag.y });
   }
 
   function gripUp() {
@@ -86,8 +87,8 @@
   function gripKey(e: KeyboardEvent) {
     const step = e.shiftKey ? 50 : 20;
     const delta: Record<string, [number, number]> = {
-      ArrowLeft: [-step, 0],
-      ArrowRight: [step, 0],
+      ArrowLeft: [step, 0],
+      ArrowRight: [-step, 0],
       ArrowUp: [0, -step],
       ArrowDown: [0, step],
     };

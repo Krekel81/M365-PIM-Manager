@@ -61,16 +61,16 @@ body {
 }
 
 .grip {
-  position: fixed;
-  right: 0;
+  position: absolute;
+  left: 0;
   bottom: 0;
   width: 14px;
   height: 14px;
-  cursor: nwse-resize;
+  cursor: nesw-resize;
   z-index: 20;
   touch-action: none;
   background: linear-gradient(
-    135deg,
+    225deg,
     transparent 45%,
     var(--muted) 45%,
     var(--muted) 55%,

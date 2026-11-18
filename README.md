@@ -15,7 +15,7 @@ A Chrome and Edge extension that brings all your Privileged Identity Management 
 - **Reactivate:** an active role or group with little time left can start over from the list or the Active tab. The extension deactivates it and activates it again for the default duration you set for that item (tick "Default for this item" in the Activate dialog), with the same justification and ticket. Any step-up sign-in happens before the deactivation, so cancelling it leaves your current access alone. PIM allows this 5 minutes after an activation started.
 - **Active view:** time remaining, reactivate, deactivate early, and cancel pending approval requests.
 - **Notifications:** a reminder before an activation expires (with a Reactivate button), and a notice when a request gets approved.
-- Popup and side panel. Resize the popup by dragging its bottom right corner (double-click it to reset) or with the sliders in Settings, up to the browser limit of 800 x 600. The size is saved per device. The theme follows your system. Settings, favourites and presets sync through your browser profile.
+- Popup and side panel. Resize the popup by dragging its bottom left corner (double-click it to reset) or with the sliders in Settings, up to the browser limit of 800 x 600. The size is saved per device. The theme follows your system. Settings, favourites and presets sync through your browser profile.
 
 ## Install
 
