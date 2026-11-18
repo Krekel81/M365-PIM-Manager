@@ -3,6 +3,7 @@ import { flushSync } from 'svelte';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import App from '@/ui/App.svelte';
 import type { Account, Job, Snapshot } from '@/lib/model';
+import { DEFAULT_SETTINGS } from '@/lib/settings';
 import { app } from '@/ui/state.svelte';
 import { fakes } from '../helpers/fake-apis';
 import { ACCOUNT, active, group, pending, role, snapshot } from '../helpers/items';
@@ -125,6 +126,18 @@ describe('App', () => {
       await fakeBrowser.storage.local.set({ snapshot: snapshot([role('z')]) });
       flushSync();
       expect(a.names()).toEqual(['Role z']);
+    });
+
+    it('takes settings synced from elsewhere into the open Settings form', async () => {
+      const a = await open();
+      click(a.header('Settings'));
+      const template = a.target.querySelector('textarea') as HTMLTextAreaElement;
+      const marker = a.target.querySelector('input[placeholder^="A fixed string"]') as HTMLInputElement;
+      setValue(template, 'Mine');
+      await fakeBrowser.storage.sync.set({ settings: { ...DEFAULT_SETTINGS, template: 'Theirs', marker: '[B]' } });
+      flushSync();
+      expect(template.value).toBe('Mine');
+      expect(marker.value).toBe('[B]');
     });
   });
 
@@ -262,6 +275,48 @@ describe('App', () => {
       click(a.tab('All'));
       expect(a.footer()).toBeNull();
     });
+
+    it('drops selected items once they are active and keeps pending ones', async () => {
+      const bg = fakeBackground({ quickActivate: [] });
+      const a = await open();
+      const box = (name: string) => a.target.querySelector(`input[aria-label="Select ${name}"]`) as HTMLInputElement;
+      a.select('Role a');
+      a.select('Role b');
+      a.select('Group g');
+      // An activation that already ended does not count, even before the next refresh removes it.
+      const ended = active('group:g:member', { endDateTime: new Date(app.now - 1000).toISOString() });
+      await fakeBrowser.storage.local.set({ snapshot: snapshot(ITEMS, [active('entra:a:/'), pending('entra:b:/'), ended]) });
+      flushSync();
+      expect(text(a.footer()!)).toContain('2 selected');
+      expect(box('Role a').checked).toBe(false);
+      expect(box('Role a').disabled).toBe(true);
+      expect(box('Role b').checked).toBe(true);
+      click(button(a.footer()!, 'Auto-elevate'));
+      await settle();
+      expect(bg.requests).toEqual([{ type: 'quickActivate', keys: ['entra:b:/', 'group:g:member'], label: '2 items' }]);
+    });
+
+    it('drops selected items that are no longer eligible', async () => {
+      const a = await open();
+      a.select('Role b');
+      a.select('Group g');
+      await fakeBrowser.storage.local.set({ snapshot: snapshot([ITEMS[0], ITEMS[1]]) });
+      flushSync();
+      expect(text(a.footer()!)).toContain('1 selected');
+      await fakeBrowser.storage.local.set({ snapshot: snapshot([ITEMS[0]]) });
+      flushSync();
+      expect(a.footer()).toBeNull();
+    });
+
+    it('keeps selected items that the tab or the search hides', async () => {
+      const a = await open();
+      a.select('Role a');
+      click(a.tab('Groups'));
+      setValue(a.target.querySelector('input[type="search"]'), 'nothing');
+      await fakeBrowser.storage.local.set({ snapshot: snapshot(ITEMS, [active('group:g:member')]) });
+      flushSync();
+      expect(text(a.footer()!)).toContain('1 selected');
+    });
   });
 
   describe('notices', () => {
@@ -328,6 +383,22 @@ describe('App', () => {
       click(a.target.querySelector('.backdrop'));
       expect(await outside).toBe(false);
       expect(() => key(window, 'Escape')).not.toThrow();
+    });
+
+    it('takes Escape before the Activate dialog underneath, which the next Escape closes', async () => {
+      const a = await open();
+      a.select('Role a');
+      a.select('Role b');
+      click(button(a.footer()!, 'Activate...'));
+      const answer = app.confirm('Sure?');
+      flushSync();
+      expect(key(window, 'Escape').defaultPrevented).toBe(true);
+      expect(await answer).toBe(false);
+      expect(a.target.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(a.target.querySelector('form.dialog')).not.toBeNull();
+      expect(key(window, 'Escape').defaultPrevented).toBe(true);
+      expect(a.target.querySelector('form.dialog')).toBeNull();
+      expect(text(a.footer()!)).toContain('2 selected');
     });
 
     it('asks before reactivating an item that needs approval', async () => {

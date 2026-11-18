@@ -175,6 +175,36 @@ describe('SettingsView', () => {
       expect(app.sync.settings.template).toBe('Fix {role}');
     });
 
+    it('follows changes made elsewhere in the fields not edited here', () => {
+      const v = view({ settings: { tenant: 'contoso.com' } });
+      setValue(v.field('Template'), 'Mine');
+      setValue(v.field('Default duration'), '');
+      app.sync = {
+        ...app.sync,
+        settings: { ...app.sync.settings, template: 'Theirs', marker: '[B]', defaultDurationMinutes: 120, notifyOnActivation: false },
+      };
+      flushSync();
+      expect(v.field<HTMLTextAreaElement>('Template').value).toBe('Mine');
+      expect(v.field('Default duration').value).toBe('');
+      expect(v.field('Marker').value).toBe('[B]');
+      expect(v.field('Notify when an activation').checked).toBe(false);
+      expect(v.field('Tenant').value).toBe('contoso.com');
+      expect(v.preview()).toBe('Mine [B]');
+    });
+
+    it('saves the edits made here together with the changes made elsewhere', async () => {
+      const v = view({ account: null });
+      setValue(v.field('Template'), 'Mine');
+      app.sync = { ...app.sync, settings: { ...app.sync.settings, marker: '[B]', notifyOnActivation: false } };
+      flushSync();
+      await v.save();
+      expect(await storedSettings()).toEqual({ ...DEFAULT_SETTINGS, template: 'Mine', marker: '[B]', notifyOnActivation: false });
+      // Once saved, the field follows changes made elsewhere again.
+      app.sync = { ...app.sync, settings: { ...app.sync.settings, template: 'Later' } };
+      flushSync();
+      expect(v.field<HTMLTextAreaElement>('Template').value).toBe('Later');
+    });
+
     it('shows the stored value again for emptied fields', async () => {
       const v = view({ settings: { tenant: 'contoso.com', defaultDurationMinutes: 60, notifyBeforeMinutes: 30 } });
       setValue(v.field('Tenant'), '   ');

@@ -48,6 +48,14 @@ function duration(row: HTMLElement): HTMLSelectElement {
   return row.querySelector('select[aria-label="Duration"]') as HTMLSelectElement;
 }
 
+/** Presses a key in an element; the event bubbles up to the window like a real key press. */
+function press(el: Element, key: string, init: KeyboardEventInit = {}): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+  el.dispatchEvent(event);
+  flushSync();
+  return event;
+}
+
 beforeEach(resetApp);
 afterEach(() => {
   cleanup();
@@ -302,6 +310,27 @@ describe('ActivateDialog', () => {
       expect(d.onclose).not.toHaveBeenCalled();
       click(d.target.querySelector('.backdrop'));
       expect(d.onclose).toHaveBeenCalledWith(false);
+    });
+
+    it('closes without activating on Escape and marks the key as handled', () => {
+      const bg = fakeBackground({ activate: [] });
+      const d = open([role('a')]);
+      expect(press(d.justification(), 'Enter').defaultPrevented).toBe(false);
+      expect(d.onclose).not.toHaveBeenCalled();
+      const escape = press(d.justification(), 'Escape');
+      expect(d.onclose).toHaveBeenCalledExactlyOnceWith(false);
+      expect(escape.defaultPrevented).toBe(true);
+      expect(bg.requests).toEqual([]);
+    });
+
+    it('leaves Escape to a handler that took it first and to an input method that is composing', () => {
+      const d = open([role('a')]);
+      d.justification().addEventListener('keydown', (e) => e.preventDefault(), { once: true });
+      press(d.justification(), 'Escape');
+      press(d.justification(), 'Escape', { isComposing: true });
+      expect(d.onclose).not.toHaveBeenCalled();
+      press(d.justification(), 'Escape');
+      expect(d.onclose).toHaveBeenCalledExactlyOnceWith(false);
     });
   });
 });

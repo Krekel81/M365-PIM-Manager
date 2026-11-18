@@ -1,5 +1,6 @@
 <script lang="ts">
   import { browser } from 'wxt/browser';
+  import { untrack } from 'svelte';
   import type { Diagnosis } from '@/lib/messaging';
   import { DEFAULT_SETTINGS, type Settings } from '@/lib/settings';
   import { buildJustification } from '@/lib/template';
@@ -7,9 +8,26 @@
   import { app } from '../state.svelte';
   import { notificationHint, shortcutsUrl } from '../format';
 
-  let form = $state<Settings>({ ...app.sync.settings });
+  // The stored settings the form matches, to tell the fields edited here from the ones changed elsewhere.
+  let base: Settings = { ...app.sync.settings };
+  let form = $state<Settings>({ ...base });
   let diagnosis = $state<Diagnosis | null>(null);
   let advanced = $state(false);
+
+  /** Takes a stored value into the form, unless the field holds an unsaved edit. */
+  function take<K extends keyof Settings>(key: K, stored: Settings) {
+    if (form[key] === base[key]) form[key] = stored[key];
+  }
+
+  // Settings can change while this page is open, from another device or another view of the extension.
+  // Those changes show up here, except in fields with an unsaved edit, which keep the edit.
+  $effect(() => {
+    const stored = { ...app.sync.settings };
+    untrack(() => {
+      for (const key of Object.keys(stored) as (keyof Settings)[]) take(key, stored);
+      base = stored;
+    });
+  });
 
   const preview = $derived(
     buildJustification(

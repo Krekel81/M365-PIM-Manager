@@ -48,6 +48,13 @@
   const activeCount = $derived([...app.activeByKey.values()].filter((a) => !a.permanent).length);
   const errors = $derived(Object.entries(app.snapshot?.errors ?? {}));
 
+  // Drops selected items once they are active or no longer eligible, the same items the list does not
+  // let you select. A pending request stays selectable.
+  $effect(() => {
+    const keep = selected.filter((key) => app.items.some((i) => i.key === key) && app.activeByKey.get(key)?.state !== 'active');
+    if (keep.length !== selected.length) selected = keep;
+  });
+
   function openSidePanel() {
     if (windowId === undefined) return;
     // Must run synchronously inside the click, or the browser rejects it as not user initiated.
@@ -114,7 +121,14 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && app.confirmation && app.answer(false)} />
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key !== 'Escape' || !app.confirmation) return;
+    // Marks the key as handled, so the Activate dialog underneath stays open.
+    e.preventDefault();
+    app.answer(false);
+  }}
+/>
 
 <div
   class="app"

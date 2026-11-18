@@ -87,6 +87,16 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    // Leaves the key alone when a confirmation above this dialog took it, or while an input method is composing.
+    if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+    // Marks it as handled, so the browser does not also close the popup.
+    e.preventDefault();
+    onclose(false);
+  }}
+/>
+
 <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose(false)}>
   <form class="dialog" onsubmit={submit}>
     <h2>Activate {rows.length === 1 ? rows[0].item.name : `${rows.length} items`}</h2>
