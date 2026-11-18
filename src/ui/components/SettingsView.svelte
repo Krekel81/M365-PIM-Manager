@@ -3,6 +3,7 @@
   import type { Diagnosis } from '@/lib/messaging';
   import { DEFAULT_SETTINGS, type Settings } from '@/lib/settings';
   import { buildJustification } from '@/lib/template';
+  import { POPUP_DEFAULT, POPUP_MAX, POPUP_MIN } from '@/lib/popup-size';
   import { app } from '../state.svelte';
   import { shortcutsUrl } from '../format';
 
@@ -111,6 +112,41 @@
       <button type="button" onclick={() => app.save('order', []).then(() => app.flash('Order reset to privilege ranking.'))}
         >Reset custom order</button
       >
+    </div>
+  </section>
+
+  <section>
+    <h3>Popup size</h3>
+    <label>
+      Width: {app.popupSize.width} px
+      <input
+        type="range"
+        min={POPUP_MIN.width}
+        max={POPUP_MAX.width}
+        step="10"
+        value={app.popupSize.width}
+        oninput={(e) => app.resizePopup({ width: e.currentTarget.valueAsNumber })}
+        onchange={() => app.resizePopup({}, true)}
+      />
+    </label>
+    <label>
+      Height: {app.popupSize.height} px
+      <input
+        type="range"
+        min={POPUP_MIN.height}
+        max={POPUP_MAX.height}
+        step="10"
+        value={app.popupSize.height}
+        oninput={(e) => app.resizePopup({ height: e.currentTarget.valueAsNumber })}
+        onchange={() => app.resizePopup({}, true)}
+      />
+    </label>
+    <small class="muted">
+      You can also drag the corner of the popup. The browser allows at most {POPUP_MAX.width} x {POPUP_MAX.height}. Saved
+      on this device only.
+    </small>
+    <div class="row">
+      <button type="button" onclick={() => app.resizePopup(POPUP_DEFAULT, true)}>Reset size</button>
     </div>
   </section>
 

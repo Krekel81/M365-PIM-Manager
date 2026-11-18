@@ -3,6 +3,7 @@ import { send, type Request, type Responses } from '@/lib/messaging';
 import type { Account, ActiveEntry, EligibleItem, Job, Snapshot } from '@/lib/model';
 import { DEFAULT_SETTINGS, loadSyncState, onSyncChanged, saveSync, type SyncState } from '@/lib/settings';
 import { sortItems } from '@/lib/sorting';
+import { clampPopupSize, loadPopupSize, POPUP_DEFAULT, savePopupSize, type PopupSize } from '@/lib/popup-size';
 
 class AppState {
   snapshot = $state<Snapshot | null>(null);
@@ -13,6 +14,7 @@ class AppState {
   busy = $state(false);
   toast = $state<{ text: string; error: boolean } | null>(null);
   ready = $state(false);
+  popupSize = $state<PopupSize>({ ...POPUP_DEFAULT });
 
   /** Items in the user's order: manual drag order first, otherwise by privilege. */
   items = $derived<EligibleItem[]>(sortItems(this.snapshot?.items ?? [], this.sync.order));
@@ -33,6 +35,7 @@ class AppState {
     this.account = (local.account as Account | undefined) ?? null;
     this.job = (local.job as Job | undefined) ?? null;
     this.sync = await loadSyncState();
+    this.popupSize = await loadPopupSize();
     this.ready = true;
 
     browser.storage.onChanged.addListener((changes, area) => {
@@ -77,6 +80,12 @@ class AppState {
   async save<K extends keyof SyncState>(key: K, value: SyncState[K]): Promise<void> {
     this.sync = { ...this.sync, [key]: value };
     await saveSync(key, $state.snapshot(value) as SyncState[K]);
+  }
+
+  /** Resizes the popup. Pass persist when the user is done (drag released, slider let go). */
+  resizePopup(size: Partial<PopupSize>, persist = false): void {
+    this.popupSize = clampPopupSize({ ...this.popupSize, ...size });
+    if (persist) void savePopupSize($state.snapshot(this.popupSize));
   }
 
   /** PIM only allows deactivating, and so reactivating, 5 minutes after an activation started. */

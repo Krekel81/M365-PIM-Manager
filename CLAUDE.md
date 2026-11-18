@@ -24,7 +24,7 @@ Keep TypeScript on 5.x; svelte-check does not support newer major versions yet.
 - `src/lib/auth/` does sign-in. `authorize.ts` runs the PKCE code flow in a popup window and catches the redirect via `tabs.onUpdated`. `tokens.ts` redeems and refreshes Microsoft Graph tokens per claims request (MFA or authentication context). `origin-rule.ts` installs a declarativeNetRequest rule that strips the `Origin` header from token requests, which Entra rejects for native clients. `vault.ts` encrypts refresh tokens at rest.
 - `src/lib/api/` talks to Microsoft Graph (`graph.ts`, Entra roles and groups). `http.ts` adds tokens, paging and `$batch`. `policy.ts` parses PIM policy rules and classifies activation errors into requirements to learn.
 - `src/lib/sorting.ts` ranks items by privilege and applies the user's drag order. `template.ts` renders justifications and adds the marker. `settings.ts` stores synced settings, favourites, order, presets and per-item defaults in `storage.sync`.
-- `src/ui/` is the Svelte UI shared by the popup and side panel (`App.svelte` with a `mode` prop). `state.svelte.ts` mirrors storage into runes state and sends requests to the background via `src/lib/messaging.ts`.
+- `src/ui/` is the Svelte UI shared by the popup and side panel (`App.svelte` with a `mode` prop). The popup size is user adjustable (corner grip and Settings sliders) and stored per device in `storage.local` by `src/lib/popup-size.ts`. `state.svelte.ts` mirrors storage into runes state and sends requests to the background via `src/lib/messaging.ts`.
 - Item keys: `entra:{roleDefinitionId}:{directoryScopeId}`, `group:{groupId}:{accessId}`. Favourites, order, presets and requirement caches use them.
 
 ## Working agreement

@@ -51,12 +51,41 @@ body {
   font: 13px/1.4 'Segoe UI', system-ui, -apple-system, sans-serif;
 }
 
-/* Chrome caps extension popups at 800 x 600. A fixed height keeps dialogs from being squeezed. */
+/* Popup size comes from the user's setting (inline style). Chrome caps popups at 800 x 600. */
 .app {
+  position: relative;
   width: 560px;
   height: 600px;
   display: flex;
   flex-direction: column;
+}
+
+.grip {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  z-index: 20;
+  touch-action: none;
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    var(--muted) 45%,
+    var(--muted) 55%,
+    transparent 55%,
+    transparent 70%,
+    var(--muted) 70%,
+    var(--muted) 80%,
+    transparent 80%
+  );
+  opacity: 0.6;
+}
+
+.grip:hover,
+.grip:focus-visible {
+  opacity: 1;
 }
 
 .app.sidepanel {

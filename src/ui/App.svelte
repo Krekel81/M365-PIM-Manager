@@ -9,6 +9,7 @@
   import SettingsView from './components/SettingsView.svelte';
   import JobBanner from './components/JobBanner.svelte';
   import type { EligibleItem } from '@/lib/model';
+  import { POPUP_DEFAULT } from '@/lib/popup-size';
 
   let { mode }: { mode: 'popup' | 'sidepanel' } = $props();
 
@@ -60,9 +61,49 @@
   async function signIn() {
     await app.call({ type: 'signIn' }, { success: 'Signed in.' });
   }
+
+  // Resize grip. Uses screen coordinates, because the popup window itself moves when it grows.
+  let drag: { x: number; y: number; width: number; height: number } | null = null;
+
+  function gripDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag = { x: e.screenX, y: e.screenY, ...app.popupSize };
+  }
+
+  function gripMove(e: PointerEvent) {
+    if (!drag) return;
+    app.resizePopup({ width: drag.width + e.screenX - drag.x, height: drag.height + e.screenY - drag.y });
+  }
+
+  function gripUp() {
+    if (!drag) return;
+    drag = null;
+    app.resizePopup({}, true);
+  }
+
+  function gripKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 50 : 20;
+    const delta: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const d = delta[e.key];
+    if (!d) return;
+    e.preventDefault();
+    app.resizePopup({ width: app.popupSize.width + d[0], height: app.popupSize.height + d[1] }, true);
+  }
 </script>
 
-<div class="app" class:sidepanel={mode === 'sidepanel'}>
+<div
+  class="app"
+  class:sidepanel={mode === 'sidepanel'}
+  style:width={mode === 'popup' ? `${app.popupSize.width}px` : undefined}
+  style:height={mode === 'popup' ? `${app.popupSize.height}px` : undefined}
+>
   <header>
     <div class="brand">
       <img src="/icon/32.png" alt="" width="20" height="20" />
@@ -183,5 +224,23 @@
 
   {#if app.toast}
     <div class="toast" class:error={app.toast.error} role="status">{app.toast.text}</div>
+  {/if}
+
+  {#if mode === 'popup'}
+    <div
+      class="grip"
+      role="slider"
+      tabindex="0"
+      aria-label="Popup size"
+      aria-valuetext="{app.popupSize.width} by {app.popupSize.height} pixels"
+      aria-valuenow={app.popupSize.width}
+      title="Drag to resize ({app.popupSize.width} x {app.popupSize.height}). Double-click to reset."
+      onpointerdown={gripDown}
+      onpointermove={gripMove}
+      onpointerup={gripUp}
+      onpointercancel={gripUp}
+      ondblclick={() => app.resizePopup(POPUP_DEFAULT, true)}
+      onkeydown={gripKey}
+    ></div>
   {/if}
 </div>
