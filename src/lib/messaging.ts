@@ -10,7 +10,7 @@ export type Request =
   | { type: 'quickActivate'; keys: string[]; label: string }
   | { type: 'deactivate'; key: string }
   | { type: 'cancel'; key: string }
-  | { type: 'renew'; key: string }
+  | { type: 'reactivate'; key: string }
   | { type: 'runPreset'; id: string }
   | { type: 'diagnose' };
 
@@ -22,7 +22,7 @@ export interface Responses {
   quickActivate: ActivationResult[];
   deactivate: void;
   cancel: void;
-  renew: ActivationResult[];
+  reactivate: ActivationResult[];
   runPreset: ActivationResult[];
   diagnose: Diagnosis;
 }

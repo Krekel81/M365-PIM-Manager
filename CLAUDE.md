@@ -20,7 +20,7 @@ Keep TypeScript on 5.x; svelte-check does not support newer major versions yet.
 ## Architecture
 
 - `src/entrypoints/background.ts` is the service worker. It handles messages from the UI, keyboard commands (`preset-1` to `preset-10`), alarms (refresh, approval polling, expiry reminders) and notification buttons. All API work runs here so it survives the popup closing.
-- `src/lib/service.ts` holds the background logic: refresh into a cached `Snapshot`, multi-item activation with step-up and retry, deactivate, renew (deactivate then activate), cancel, presets.
+- `src/lib/service.ts` holds the background logic: refresh into a cached `Snapshot`, multi-item activation with step-up and retry, deactivate, reactivate (step-up first, then deactivate and activate for the item's default duration from `duration.ts`), cancel, presets.
 - `src/lib/auth/` does sign-in. `authorize.ts` runs the PKCE code flow in a popup window and catches the redirect via `tabs.onUpdated`. `tokens.ts` redeems and refreshes Microsoft Graph tokens per claims request (MFA or authentication context). `origin-rule.ts` installs a declarativeNetRequest rule that strips the `Origin` header from token requests, which Entra rejects for native clients. `vault.ts` encrypts refresh tokens at rest.
 - `src/lib/api/` talks to Microsoft Graph (`graph.ts`, Entra roles and groups). `http.ts` adds tokens, paging and `$batch`. `policy.ts` parses PIM policy rules and classifies activation errors into requirements to learn.
 - `src/lib/sorting.ts` ranks items by privilege and applies the user's drag order. `template.ts` renders justifications and adds the marker. `settings.ts` stores synced settings, favourites, order, presets and per-item defaults in `storage.sync`.

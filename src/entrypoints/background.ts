@@ -9,7 +9,7 @@ import {
   deactivate,
   notify,
   refresh,
-  renew,
+  reactivate,
   runPreset,
   runPresetSlot,
 } from '@/lib/service';
@@ -42,8 +42,8 @@ function handle(request: Request): Promise<unknown> {
       return deactivate(request.key);
     case 'cancel':
       return cancelRequest(request.key);
-    case 'renew':
-      return renew(request.key);
+    case 'reactivate':
+      return reactivate(request.key);
     case 'runPreset':
       return runPreset(request.id);
     case 'diagnose':
@@ -76,7 +76,7 @@ export default defineBackground(() => {
           | { items: { key: string; name: string }[] }
           | undefined;
         const name = snapshot?.items.find((i) => i.key === key)?.name ?? 'An activation';
-        await notify(`expiry|${key}`, 'Activation ending soon', `${name} expires soon.`, [{ title: 'Renew' }, { title: 'Dismiss' }]);
+        await notify(`expiry|${key}`, 'Activation ending soon', `${name} expires soon.`, [{ title: 'Reactivate' }, { title: 'Dismiss' }]);
       })();
     }
   });
@@ -85,7 +85,7 @@ export default defineBackground(() => {
     void browser.notifications.clear(id);
     if (!id.startsWith('expiry|') || index !== 0) return;
     const key = id.slice('expiry|'.length);
-    void renew(key).catch((e) => notify(`renew-error|${key}`, 'Renew failed', String(e?.message ?? e)));
+    void reactivate(key).catch((e) => notify(`reactivate-error|${key}`, 'Reactivate failed', String(e?.message ?? e)));
   });
 
   browser.runtime.onInstalled.addListener(() => {

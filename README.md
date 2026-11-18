@@ -12,8 +12,9 @@ A Chrome and Edge extension that brings all your Privileged Identity Management 
 - **Policy aware:** the extension reads each PIM policy (justification, ticket, MFA, Conditional Access authentication context, approval, maximum duration) and shows it per item. When a policy cannot be read, it learns the requirements from the first activation attempt.
 - **Step-up sign-in:** roles that need MFA or an authentication context open a Microsoft sign-in window. The activation continues once you finish.
 - **Marker:** a fixed string you choose is added to every justification. Activations in your audit logs that lack the marker were made outside the extension, so they stand out.
-- **Active view:** time remaining, deactivate early, renew, and cancel pending approval requests.
-- **Notifications:** a reminder before an activation expires (with a Renew button), and a notice when a request gets approved.
+- **Reactivate:** an active role or group with little time left can start over from the list or the Active tab. The extension deactivates it and activates it again for the default duration you set for that item (tick "Default for this item" in the Activate dialog), with the same justification and ticket. Any step-up sign-in happens before the deactivation, so cancelling it leaves your current access alone. PIM allows this 5 minutes after an activation started.
+- **Active view:** time remaining, reactivate, deactivate early, and cancel pending approval requests.
+- **Notifications:** a reminder before an activation expires (with a Reactivate button), and a notice when a request gets approved.
 - Popup and side panel. The theme follows your system. Settings, favourites and presets sync through your browser profile.
 
 ## Install

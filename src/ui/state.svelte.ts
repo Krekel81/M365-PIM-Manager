@@ -79,6 +79,22 @@ class AppState {
     await saveSync(key, $state.snapshot(value) as SyncState[K]);
   }
 
+  /** PIM only allows deactivating, and so reactivating, 5 minutes after an activation started. */
+  tooSoon(start: string | null): boolean {
+    return !!start && this.now - new Date(start).getTime() < 5 * 60_000;
+  }
+
+  /** Deactivates and activates again for the item's default duration. Asks first when approval is needed. */
+  reactivate(item: EligibleItem): void {
+    if (
+      item.requirements.approval &&
+      !confirm(`${item.name} needs approval. Reactivating ends your current access until the new request is approved. Continue?`)
+    ) {
+      return;
+    }
+    void this.call({ type: 'reactivate', key: item.key });
+  }
+
   isFavourite(key: string): boolean {
     return this.sync.favourites.includes(key);
   }

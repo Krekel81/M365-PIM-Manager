@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { EligibleItem } from '@/lib/model';
+  import { defaultDuration } from '@/lib/duration';
   import { moveKey } from '@/lib/sorting';
   import { app } from '../state.svelte';
   import { formatMinutes, timeLeft } from '../format';
@@ -104,6 +105,16 @@
       <div class="state">
         {#if active?.state === 'active'}
           <span class="badge ok" title={active.endDateTime ?? 'Permanent'}>{timeLeft(active.endDateTime, app.now)}</span>
+          {#if !active.permanent && !reorder}
+            <button
+              class="small"
+              disabled={app.busy || app.tooSoon(active.startDateTime)}
+              title={app.tooSoon(active.startDateTime)
+                ? 'PIM allows reactivating 5 minutes after activation'
+                : `Start over with your default of ${formatMinutes(defaultDuration(item, app.sync))}`}
+              onclick={() => app.reactivate(item)}>Reactivate</button
+            >
+          {/if}
         {:else if active?.state === 'pending'}
           <span class="badge warn">Pending</span>
         {:else if !reorder}

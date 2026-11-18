@@ -104,7 +104,7 @@
     <label>
       Remind before expiry (minutes)
       <input type="number" min="0" max="120" bind:value={form.notifyBeforeMinutes} />
-      <small class="muted">Shows a notification with a Renew button. 0 turns it off.</small>
+      <small class="muted">Shows a notification with a Reactivate button. 0 turns it off.</small>
     </label>
     <div class="row">
       <button type="button" onclick={() => browser.tabs.create({ url: shortcutsUrl() })}>Keyboard shortcuts</button>

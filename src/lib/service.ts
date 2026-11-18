@@ -1,5 +1,5 @@
 /**
- * Background logic: loading eligible items, activating, deactivating and renewing. Runs in the
+ * Background logic: loading eligible items, activating, deactivating and reactivating. Runs in the
  * service worker so that work continues when the popup closes, for example when a sign-in
  * window takes focus.
  */
@@ -29,7 +29,7 @@ import type {
   Requirements,
   Snapshot,
 } from './model';
-import { defaultDuration } from './duration';
+import { defaultDuration, reactivationInput } from './duration';
 import { loadSyncState } from './settings';
 import { sortItems } from './sorting';
 import { buildJustification } from './template';
@@ -215,9 +215,21 @@ function submit(r: ActivateRequest, claims: string | undefined): Promise<Request
   return activateGraph(r, { claims, interactive: true });
 }
 
-async function activateOne(item: EligibleItem, input: ActivationInput, principalId: string): Promise<ActivationResult> {
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Activates one item, learning requirements from errors and stepping up when needed.
+ * `afterDeactivate` retries a few times when PIM still reports the old activation.
+ */
+async function activateOne(
+  item: EligibleItem,
+  input: ActivationInput,
+  principalId: string,
+  afterDeactivate = false,
+): Promise<ActivationResult> {
   const base = { key: item.key, name: item.name };
   let req = item.requirements;
+  let activeRetries = afterDeactivate ? 3 : 0;
   if (req.ticket && !input.ticketNumber) return { ...base, status: 'failed', message: 'This role needs a ticket number.' };
   if (req.justification && !input.justification.trim()) return { ...base, status: 'failed', message: 'This role needs a justification.' };
 
@@ -281,6 +293,10 @@ async function activateOne(item: EligibleItem, input: ActivationInput, principal
           await learn(learnFromProblem(req, problem));
           return { ...base, status: 'failed', message: 'This role needs a ticket number.' };
         case 'alreadyActive':
+          if (activeRetries-- > 0) {
+            await sleep(5_000);
+            continue;
+          }
           return { ...base, status: 'skipped', message: 'Already active.' };
         case 'pendingExists':
           return { ...base, status: 'pending', message: 'A request is already waiting for approval.' };
@@ -304,7 +320,8 @@ export function activateMany(inputs: ActivationInput[], label: string): Promise<
   return running;
 }
 
-async function runActivation(inputs: ActivationInput[], label: string): Promise<ActivationResult[]> {
+/** `reactivate` means the items were just deactivated, so the cached snapshot may still show them as active. */
+async function runActivation(inputs: ActivationInput[], label: string, reactivate = false): Promise<ActivationResult[]> {
   const stop = keepAlive();
   const job: Job = { id: crypto.randomUUID(), label, running: true, startedAt: new Date().toISOString(), total: inputs.length, results: [] };
   await setJob(job);
@@ -322,7 +339,10 @@ async function runActivation(inputs: ActivationInput[], label: string): Promise<
       const item = byKey.get(input.key);
       let result: ActivationResult;
       if (!item) result = { key: input.key, name: input.key, status: 'failed', message: 'No longer eligible.' };
-      else if (snapshot.active.some((a) => a.key === item.key && isActiveNow(a)))
+      else if (reactivate) {
+        result = await activateOne(item, input, account.oid, true);
+        if (result.status === 'failed') result.message = `Deactivated, but activating again failed: ${result.message ?? 'unknown error'}`;
+      } else if (snapshot.active.some((a) => a.key === item.key && isActiveNow(a)))
         result = { key: item.key, name: item.name, status: 'skipped', message: 'Already active.' };
       else if (snapshot.active.some((a) => a.key === item.key && a.state === 'pending'))
         result = { key: item.key, name: item.name, status: 'pending', message: 'A request is already waiting for approval.' };
@@ -372,15 +392,21 @@ async function itemAndAccount(key: string) {
   return { item, account, snapshot: snapshot! };
 }
 
-export async function deactivate(key: string): Promise<void> {
-  const { item, account } = await itemAndAccount(key);
+async function deactivateItem(item: EligibleItem, principalId: string): Promise<void> {
   try {
-    await deactivateGraph(account.oid, item);
+    await deactivateGraph(principalId, item);
   } catch (e) {
     if (e instanceof ApiError && classifyActivationError(e.code, e.message).kind === 'tooSoon') {
       throw new Error('PIM only allows deactivation 5 minutes after activation. Try again shortly.');
     }
     throw e;
+  }
+}
+
+export async function deactivate(key: string): Promise<void> {
+  const { item, account } = await itemAndAccount(key);
+  try {
+    await deactivateItem(item, account.oid);
   } finally {
     await refresh().catch(() => undefined);
   }
@@ -394,14 +420,34 @@ export async function cancelRequest(key: string): Promise<void> {
   await refresh().catch(() => undefined);
 }
 
-/** Renews an activation: deactivates it and activates it again with the last used input. */
-export async function renew(key: string): Promise<ActivationResult[]> {
-  const { item } = await itemAndAccount(key);
+/**
+ * Reactivates an item: deactivates the running activation and activates it again for the item's
+ * configured default duration, so the clock starts over. Runs in the same queue as other activations.
+ */
+export function reactivate(key: string): Promise<ActivationResult[]> {
+  running = running.catch(() => []).then(async () => {
+    const stop = keepAlive();
+    const { item, input } = await prepareReactivation(key).finally(stop);
+    return runActivation([input], `Reactivate ${item.name}`, true);
+  });
+  return running;
+}
+
+async function prepareReactivation(key: string): Promise<{ item: EligibleItem; input: ActivationInput }> {
+  const { item, account, snapshot } = await itemAndAccount(key);
+  const sync = await loadSyncState();
   const lastInputs = ((await browser.storage.local.get('lastInputs')).lastInputs ?? {}) as Record<string, ActivationInput>;
-  const input = lastInputs[key] ?? (await buildInputs([key]))[0];
-  if (!input) throw new Error('Nothing to renew.');
-  await deactivate(key);
-  return activateMany([{ ...input, durationMinutes: Math.min(input.durationMinutes, item.requirements.maxDurationMinutes) }], `Renew ${item.name}`);
+  const base = lastInputs[key] ?? (await buildInputs([key]))[0];
+  if (!base) throw new Error('Nothing to reactivate.');
+  const input = reactivationInput(item, sync, base);
+  if (item.requirements.ticket && !input.ticketNumber) {
+    throw new Error(`${item.name} needs a ticket number. Deactivate it and activate it from the dialog instead.`);
+  }
+  // Finish any step-up sign-in while the current activation still runs, so cancelling it costs nothing.
+  await getToken({ claims: await initialClaims(item), interactive: true });
+  const current = snapshot.active.find((a) => a.key === key && a.state === 'active' && !a.permanent);
+  if (current) await deactivateItem(item, account.oid);
+  return { item, input };
 }
 
 /** Runs a preset by id: builds the inputs from its template and activates everything in it. */

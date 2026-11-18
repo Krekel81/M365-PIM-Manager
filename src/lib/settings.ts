@@ -18,7 +18,7 @@ export interface Settings {
   ticketSystem: string;
   /** Default duration in minutes when an item has no own default. 0 means policy maximum. */
   defaultDurationMinutes: number;
-  /** Minutes before expiry to show the renew notification. 0 disables it. */
+  /** Minutes before expiry to show the reactivate notification. 0 disables it. */
   notifyBeforeMinutes: number;
 }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../state.svelte';
-  import { timeLeft } from '../format';
+  import { defaultDuration } from '@/lib/duration';
+  import { formatMinutes, timeLeft } from '../format';
 
   const rows = $derived(
     app.items
@@ -8,10 +9,6 @@
       .filter((r): r is { item: typeof r.item; entry: NonNullable<typeof r.entry> } => !!r.entry)
       .sort((a, b) => Number(a.entry.permanent) - Number(b.entry.permanent)),
   );
-
-  function tooSoon(start: string | null): boolean {
-    return !!start && app.now - new Date(start).getTime() < 5 * 60_000;
-  }
 </script>
 
 {#if rows.length === 0}
@@ -36,14 +33,16 @@
             <span class="badge ok" title={entry.endDateTime ?? ''}>{timeLeft(entry.endDateTime, app.now)}</span>
             <button
               class="small"
-              disabled={app.busy || tooSoon(entry.startDateTime)}
-              title={tooSoon(entry.startDateTime) ? 'PIM allows renewing 5 minutes after activation' : 'Deactivate and activate again'}
-              onclick={() => app.call({ type: 'renew', key: item.key })}>Renew</button
+              disabled={app.busy || app.tooSoon(entry.startDateTime)}
+              title={app.tooSoon(entry.startDateTime)
+                ? 'PIM allows reactivating 5 minutes after activation'
+                : `Start over with your default of ${formatMinutes(defaultDuration(item, app.sync))}`}
+              onclick={() => app.reactivate(item)}>Reactivate</button
             >
             <button
               class="small danger"
-              disabled={app.busy || tooSoon(entry.startDateTime)}
-              title={tooSoon(entry.startDateTime) ? 'PIM allows deactivation 5 minutes after activation' : 'Deactivate now'}
+              disabled={app.busy || app.tooSoon(entry.startDateTime)}
+              title={app.tooSoon(entry.startDateTime) ? 'PIM allows deactivation 5 minutes after activation' : 'Deactivate now'}
               onclick={() => app.call({ type: 'deactivate', key: item.key }, { success: `${item.name} deactivated.` })}>Deactivate</button
             >
           {/if}
