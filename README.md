@@ -49,6 +49,8 @@ Connect-MgGraph -TenantId "<your-tenant>.onmicrosoft.com" -Scopes `
 
 After that, every user can sign in from the extension.
 
+To use an app registration of your own instead, for example one that only assigned users can sign in to: register a single tenant app with the redirect URI `https://login.microsoftonline.com/common/oauth2/nativeclient` under **Mobile and desktop applications**, add the delegated Microsoft Graph permissions above plus `openid`, `profile` and `offline_access`, and grant admin consent. Set **Assignment required** to Yes on its enterprise application and assign the users. In Settings, enter your tenant and, under Advanced, the client id. Then sign out and sign in again.
+
 ## Usage
 
 - **Sign in** from the popup. Pick the tenant in Settings first, or leave it on `organizations` to choose at sign-in.
@@ -63,6 +65,7 @@ After that, every user can sign in from the extension.
 - The refresh token is stored encrypted (AES-GCM with a non-extractable key in IndexedDB). Access tokens stay in memory-backed session storage.
 - Microsoft's token endpoint rejects requests that carry an `Origin` header from clients that are not registered as single-page apps. The extension removes that header from its own token requests with a `declarativeNetRequest` session rule.
 - Everything runs in the background service worker, so an activation keeps going when the popup closes for a sign-in window.
+- The background only answers messages from the extension's own pages. A strict Content Security Policy lets those pages run only the extension's own scripts and connect only to Microsoft sign-in and Microsoft Graph.
 
 ## Troubleshooting
 
@@ -85,7 +88,7 @@ npx vitest run --project ui          # Svelte component tests (jsdom)
 npx vitest run tests/policy.test.ts  # One test file
 ```
 
-The tests run against WXT's fake browser APIs and a stubbed `fetch`, so they need no browser, account or tenant. `tests/` covers the background: activation with step-up and retries, presets, reactivation, notifications, keyboard commands, alarms, tokens, the encrypted vault, Graph calls and policy parsing. `tests/ui/` renders the Svelte components in jsdom and uses them the way a person would: clicking, typing, dragging and resizing.
+The tests run against WXT's fake browser APIs and a stubbed `fetch`, so they need no browser, account or tenant. `tests/` covers the background: activation with step-up and retries, presets, reactivation, notifications, keyboard commands, alarms, tokens, the encrypted vault, Graph calls, policy parsing, and the permissions and security policy in the manifest. `tests/ui/` renders the Svelte components in jsdom and uses them the way a person would: clicking, typing, dragging and resizing.
 
 ## License
 
