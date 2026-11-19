@@ -14,6 +14,8 @@ import {
   onSyncChanged,
   sanitizeSettings,
   saveSync,
+  SIGN_IN_FIELDS,
+  signInChanged,
   signInProblem,
   type Settings,
 } from '@/lib/settings';
@@ -84,6 +86,18 @@ describe('sign-in values', () => {
       field: 'graphRedirectUri',
       message: `Redirect URI must be on https://login.microsoftonline.com, such as ${NATIVE_CLIENT_REDIRECT}.`,
     });
+  });
+
+  it('tells when settings sign in differently', () => {
+    expect(SIGN_IN_FIELDS).toEqual(['tenant', 'graphClientId', 'graphRedirectUri']);
+    expect(signInChanged(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS })).toBe(false);
+    const otherText: Settings = { ...DEFAULT_SETTINGS, template: 'Other', marker: '[X]', notifyOnActivation: false };
+    expect(signInChanged(DEFAULT_SETTINGS, otherText)).toBe(false);
+    expect(signInChanged(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, tenant: 'contoso.com' })).toBe(true);
+    expect(signInChanged(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, graphClientId: OWN_CLIENT })).toBe(true);
+    expect(
+      signInChanged(DEFAULT_SETTINGS, { ...DEFAULT_SETTINGS, graphRedirectUri: 'https://login.microsoftonline.com/organizations/oauth2/nativeclient' }),
+    ).toBe(true);
   });
 });
 

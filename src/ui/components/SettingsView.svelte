@@ -2,7 +2,7 @@
   import { browser } from 'wxt/browser';
   import { untrack } from 'svelte';
   import type { Diagnosis } from '@/lib/messaging';
-  import { DEFAULT_SETTINGS, isMultiTenantAlias, signInProblem, type Settings } from '@/lib/settings';
+  import { DEFAULT_SETTINGS, isMultiTenantAlias, signInChanged, signInProblem, type Settings } from '@/lib/settings';
   import { buildJustification } from '@/lib/template';
   import { POPUP_DEFAULT, POPUP_MAX, POPUP_MIN } from '@/lib/popup-size';
   import { app } from '../state.svelte';
@@ -57,13 +57,16 @@
       app.flash(problem.message, true);
       return;
     }
-    const tenantBefore = app.sync.settings.tenant;
+    const before = { ...app.sync.settings };
     await app.save('settings', { ...$state.snapshot(form) });
     // Show what was stored, for example the default again for an emptied number field.
     form = { ...app.sync.settings };
     app.flash('Settings saved.');
-    // Compare the stored values, so a stray space around the same tenant does not count as a change.
-    if (app.account && app.sync.settings.tenant !== tenantBefore) app.flash('Tenant changed. Sign out and sign in again to use it.');
+    // Compare the stored values, so a stray space around the same value does not count as a change.
+    // The tokens of the current sign-in stay with the tenant and client they were issued for.
+    if (app.account && signInChanged(before, app.sync.settings)) {
+      app.flash('Sign-in settings changed. Sign out and sign in again to use them.');
+    }
   }
 
   async function diagnose() {

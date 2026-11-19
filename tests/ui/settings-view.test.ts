@@ -221,11 +221,36 @@ describe('SettingsView', () => {
       expect(await storedSettings()).toMatchObject({ tenant: 'organizations', defaultDurationMinutes: 0, notifyBeforeMinutes: 10 });
     });
 
+    const SIGN_IN_AGAIN = { text: 'Sign-in settings changed. Sign out and sign in again to use them.', error: false };
+
     it('asks to sign in again after a tenant change', async () => {
       const v = view({ settings: { tenant: 'contoso.com' } });
       setValue(v.field('Tenant'), 'fabrikam.com');
       await v.save();
-      expect(app.toast).toEqual({ text: 'Tenant changed. Sign out and sign in again to use it.', error: false });
+      expect(app.toast).toEqual(SIGN_IN_AGAIN);
+    });
+
+    it('asks to sign in again after switching to another app registration', async () => {
+      const v = view({ settings: { tenant: 'contoso.com' } });
+      click(button(v.target, 'Show advanced'));
+      setValue(v.field('Client id'), OWN_CLIENT);
+      await v.save();
+      expect(app.toast).toEqual(SIGN_IN_AGAIN);
+      setValue(v.field('Redirect URI'), OWN_REDIRECT);
+      await v.save();
+      expect(app.toast).toEqual(SIGN_IN_AGAIN);
+      expect(await storedSettings()).toMatchObject({ tenant: 'contoso.com', graphClientId: OWN_CLIENT, graphRedirectUri: OWN_REDIRECT });
+    });
+
+    it('does not ask to sign in again for settings that leave sign-in as it is', async () => {
+      const v = view({ settings: { tenant: 'contoso.com' } });
+      setValue(v.field('Template'), 'Other {role}');
+      click(button(v.target, 'Show advanced'));
+      setValue(v.field('Client id'), ` ${GRAPH_POWERSHELL_CLIENT_ID} `);
+      setValue(v.field('Redirect URI'), `${NATIVE_CLIENT_REDIRECT} `);
+      await v.save();
+      expect(app.toast).toEqual({ text: 'Settings saved.', error: false });
+      expect((await storedSettings())?.template).toBe('Other {role}');
     });
 
     it('does not count spaces around the same tenant as a change', async () => {

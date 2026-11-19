@@ -30,7 +30,15 @@ export function isMultiTenantAlias(tenant: string): boolean {
   return ['organizations', 'common'].includes(tenant.trim().toLowerCase());
 }
 
-type SignInFields = Pick<Settings, 'tenant' | 'graphClientId' | 'graphRedirectUri'>;
+/** The settings that decide how the extension signs in. Tokens keep the values they were issued with. */
+export const SIGN_IN_FIELDS = ['tenant', 'graphClientId', 'graphRedirectUri'] as const;
+
+type SignInFields = Pick<Settings, (typeof SIGN_IN_FIELDS)[number]>;
+
+/** True when the second settings sign in differently from the first. */
+export function signInChanged(before: SignInFields, after: SignInFields): boolean {
+  return SIGN_IN_FIELDS.some((key) => before[key] !== after[key]);
+}
 
 /** Why the sign-in settings cannot be used, or null when they can. An empty field falls back to its default. */
 export function signInProblem(s: SignInFields): { field: keyof SignInFields; message: string } | null {
