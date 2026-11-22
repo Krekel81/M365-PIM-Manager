@@ -156,7 +156,7 @@
       <input type="checkbox" bind:checked={form.notifyOnActivation} />
       Notify when an activation starts and finishes
     </label>
-    <small class="muted">Handy with keyboard shortcuts. A failed activation always shows a notification.</small>
+    <small class="muted">The extension only shows progress, so this is where the result appears. A failed activation always shows a notification.</small>
     <label>
       Remind before expiry (minutes)
       <input type="number" min="0" max="120" bind:value={form.notifyBeforeMinutes} />

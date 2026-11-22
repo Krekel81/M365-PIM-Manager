@@ -461,7 +461,7 @@ describe('App', () => {
       expect(bar()?.classList.contains('on')).toBe(false);
     });
 
-    it('runs the loading bar and marks the items while a job runs in the background', async () => {
+    it('runs the loading bar, the banner and the item marks only while a job runs in the background', async () => {
       const job: Job = {
         id: 'job-1',
         label: 'Role a',
@@ -477,14 +477,18 @@ describe('App', () => {
         [...a.target.querySelectorAll('main li.item')]
           .filter((r) => r.querySelector('.badge.busy'))
           .map((r) => r.querySelector('.title')?.textContent);
+      const banner = () => a.target.querySelector('.job');
       expect(bar()?.classList.contains('on')).toBe(true);
       expect(busy()).toEqual(['Role a']);
+      expect(banner()).not.toBeNull();
       await fakeBrowser.storage.local.set({
         job: { ...job, running: false, results: [{ key: 'entra:a:/', name: 'Role a', status: 'activated' }] },
       });
       await settle();
       expect(bar()?.classList.contains('on')).toBe(false);
       expect(busy()).toEqual([]);
+      // The result shows as a desktop notification, not in the extension.
+      expect(banner()).toBeNull();
     });
 
     it('shows the buttons that fit each mode', async () => {

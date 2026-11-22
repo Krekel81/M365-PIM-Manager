@@ -3,10 +3,9 @@
   import { formatClock } from '../format';
   import Spinner from './Spinner.svelte';
 
-  let dismissed = $state<string | null>(null);
-  const job = $derived(app.job);
-  const running = $derived(app.jobRunning);
-  const recent = $derived(!!job && (running || app.now - new Date(job.startedAt).getTime() < 10 * 60_000));
+  // Only while a job runs. Once it ends, the list shows what is active and the desktop notification
+  // gives the result: always for a failure, and for the rest when turned on in Settings.
+  const job = $derived(app.jobRunning ? app.job : null);
 
   /** What the job is doing. Once every item has a result, it waits for the list to catch up. */
   const progress = $derived.by(() => {
@@ -19,32 +18,27 @@
   const LABEL = { activated: 'Activated', pending: 'Waiting for approval', skipped: 'Skipped', failed: 'Failed' } as const;
 </script>
 
-{#if job && recent && dismissed !== job.id}
-  <section class="job" class:running>
+{#if job}
+  <section class="job">
     <div class="job-head">
       <strong>{job.label}</strong>
-      {#if running}
-        <span class="muted progress" role="status"><Spinner />{progress}</span>
-      {:else}
-        <span class="muted">Done</span>
-        <button class="icon small" aria-label="Dismiss" onclick={() => (dismissed = job.id)}>&#x2715;</button>
-      {/if}
+      <span class="muted progress" role="status"><Spinner />{progress}</span>
     </div>
-    {#if running}
-      <p class="muted">A sign-in window may open for roles that need MFA or an authentication context.</p>
+    <p class="muted">A sign-in window may open for roles that need MFA or an authentication context.</p>
+    {#if job.results.length > 0}
+      <ul>
+        {#each job.results as r (r.key)}
+          <li class={r.status}>
+            <span class="status">{LABEL[r.status]}</span>
+            <span>{r.name}</span>
+            {#if r.status === 'activated' && r.endDateTime}
+              <small class="muted">Until {formatClock(r.endDateTime, app.now)}</small>
+            {:else if r.message}
+              <small class="muted">{r.message}</small>
+            {/if}
+          </li>
+        {/each}
+      </ul>
     {/if}
-    <ul>
-      {#each job.results as r (r.key)}
-        <li class={r.status}>
-          <span class="status">{LABEL[r.status]}</span>
-          <span>{r.name}</span>
-          {#if r.status === 'activated' && r.endDateTime}
-            <small class="muted">Until {formatClock(r.endDateTime, app.now)}</small>
-          {:else if r.message}
-            <small class="muted">{r.message}</small>
-          {/if}
-        </li>
-      {/each}
-    </ul>
   </section>
 {/if}
