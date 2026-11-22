@@ -10,7 +10,7 @@ A Chrome and Edge extension that brings all your Privileged Identity Management 
 - **Multi-select activation:** pick several items and activate them in one go. They share a justification and ticket number, and you can override both per item.
 - **Auto-elevate:** the lightning button activates an item right away with your standard justification. Presets do the same for a fixed set of items, from a button or a keyboard shortcut.
 - **Policy aware:** the extension reads each PIM policy (justification, ticket, MFA, Conditional Access authentication context, approval, maximum duration) and shows it per item. When a policy cannot be read, it learns the requirements from the first activation attempt.
-- **Step-up sign-in:** roles that need MFA or an authentication context open a Microsoft sign-in window. The activation continues once you finish.
+- **Step-up sign-in:** roles that need MFA or an authentication context open a Microsoft sign-in window. The activation continues once you finish. MFA lasts for your sign-in session, as it does in PIM. For an authentication context the extension asks Microsoft for a new token on every activation, so a Conditional Access policy that wants a sign-in every time gets one, and without such a policy nothing pops up. Items in one activation that need the same context share a single sign-in.
 - **Marker:** a fixed string you choose is added to every justification. Activations in your audit logs that lack the marker were made outside the extension, so they stand out.
 - **Reactivate:** an active role or group with little time left can start over from the list or the Active tab. The extension deactivates it and activates it again for the default duration you set for that item (tick "Default for this item" in the Activate dialog), with the same justification and ticket. Any step-up sign-in happens before the deactivation, so cancelling it leaves your current access alone. PIM allows this 5 minutes after an activation started.
 - **Active view:** time remaining, reactivate, deactivate early, and cancel pending approval requests.
@@ -88,7 +88,7 @@ npx vitest run --project ui          # Svelte component tests (jsdom)
 npx vitest run tests/policy.test.ts  # One test file
 ```
 
-The tests run against WXT's fake browser APIs and a stubbed `fetch`, so they need no browser, account or tenant. `tests/` covers the background: activation with step-up and retries, presets, reactivation, notifications, keyboard commands, alarms, tokens, the encrypted vault, Graph calls, policy parsing, and the permissions and security policy in the manifest. `tests/ui/` renders the Svelte components in jsdom and uses them the way a person would: clicking, typing, dragging and resizing.
+The tests run against WXT's fake browser APIs and a stubbed `fetch`, so they need no browser, account or tenant. `tests/` covers the background: activation with step-up and retries, authentication context with a Conditional Access policy that wants a sign-in every time, presets, reactivation, notifications, keyboard commands, alarms, tokens, the encrypted vault, Graph calls, policy parsing, and the permissions and security policy in the manifest. `tests/ui/` renders the Svelte components in jsdom and uses them the way a person would: clicking, typing, dragging and resizing.
 
 ## License
 

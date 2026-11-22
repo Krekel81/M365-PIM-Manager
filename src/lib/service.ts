@@ -13,12 +13,18 @@ import {
   loadEntraPolicies,
   loadGroupPolicies,
   loadGroups,
-  type ActivateRequest,
-  type RequestOutcome,
 } from './api/graph';
 import { ApiError } from './api/http';
 import { classifyActivationError, classifyRequestStatus, fallbackDurations, learnFromProblem } from './api/policy';
-import { authContextClaims, cachedClaims, getAccount, getToken, InteractionRequiredError, mfaClaims } from './auth/tokens';
+import {
+  authContextClaims,
+  cachedClaims,
+  getAccount,
+  getToken,
+  InteractionRequiredError,
+  mfaClaims,
+  type TokenOptions,
+} from './auth/tokens';
 import { hasMfa } from './auth/jwt';
 import type {
   ActivationInput,
@@ -279,25 +285,34 @@ async function initialClaims(item: EligibleItem): Promise<string | undefined> {
   return undefined;
 }
 
-function submit(r: ActivateRequest, claims: string | undefined): Promise<RequestOutcome> {
-  return activateGraph(r, { claims, interactive: true });
+/**
+ * Token options for a request that may need a step-up, in a run that started at `since`. MFA, once
+ * done, holds for the whole sign-in session, as it does in PIM itself. A token for an authentication
+ * context only serves the run that got it: Conditional Access can want a sign-in every time, and
+ * Entra can only ask for one when the extension asks it for a new token.
+ */
+function stepUp(claims: string | undefined, since: number): TokenOptions {
+  return { claims, interactive: true, freshSince: claims && claims !== mfaClaims() ? since : undefined };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Activates one item, learning requirements from errors and stepping up when needed.
- * `afterDeactivate` retries a few times when PIM still reports the old activation.
+ * Activates one item, learning requirements from errors and stepping up when needed. `since` is
+ * when the run started, see stepUp. `afterDeactivate` retries a few times when PIM still reports
+ * the old activation.
  */
 async function activateOne(
   item: EligibleItem,
   input: ActivationInput,
   principalId: string,
+  since: number,
   afterDeactivate = false,
 ): Promise<ActivationResult> {
   const base = { key: item.key, name: item.name };
   let req = item.requirements;
   let activeRetries = afterDeactivate ? 3 : 0;
+  let signedInAgain = false;
   if (req.ticket && !input.ticketNumber) return { ...base, status: 'failed', message: 'This role needs a ticket number.' };
   if (req.justification && !input.justification.trim()) return { ...base, status: 'failed', message: 'This role needs a justification.' };
 
@@ -314,7 +329,7 @@ async function activateOne(
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
       const started = Date.now();
-      const outcome = await submit(
+      const outcome = await activateGraph(
         {
           principalId,
           item,
@@ -323,7 +338,7 @@ async function activateOne(
           ticketNumber: input.ticketNumber,
           ticketSystem: input.ticketSystem,
         },
-        claims,
+        stepUp(claims, since),
       );
       if (shortened && req.source !== 'policy') {
         await learn({ ...req, maxDurationMinutes: duration, source: 'learned' });
@@ -348,7 +363,14 @@ async function activateOne(
         case 'authContext': {
           const value = problem.claimValue ?? req.authContext;
           const next = value ? authContextClaims(value) : undefined;
-          if (!next || next === claims) return { ...base, status: 'failed', message: e.message };
+          if (!next) return { ...base, status: 'failed', message: e.message };
+          if (next === claims) {
+            // The token already asked for this context, so PIM wants a newer sign-in. Ask Entra once more.
+            if (signedInAgain) return { ...base, status: 'failed', message: e.message };
+            signedInAgain = true;
+            since = Date.now();
+            continue;
+          }
           await learn(learnFromProblem(req, { kind: 'authContext', claimValue: value }));
           claims = next;
           continue;
@@ -442,6 +464,7 @@ async function runActivation(requested: ActivationInput[], label: string, opts: 
     await getToken();
     const snap = snapshot ?? (await refresh());
     snapshot = snap;
+    const since = Date.parse(job.startedAt);
     const byKey = new Map(snap.items.map((i) => [i.key, i]));
     const ordered = [...inputs].sort((a, b) => claimOrder(byKey.get(a.key)) - claimOrder(byKey.get(b.key)));
     const lastInputs = ((await browser.storage.local.get('lastInputs')).lastInputs ?? {}) as Record<string, ActivationInput>;
@@ -451,13 +474,13 @@ async function runActivation(requested: ActivationInput[], label: string, opts: 
       let result: ActivationResult;
       if (!item) result = { key: input.key, name: input.key, status: 'failed', message: 'No longer eligible.' };
       else if (opts.reactivate) {
-        result = await activateOne(item, input, account.oid, true);
+        result = await activateOne(item, input, account.oid, since, true);
         if (result.status === 'failed') result.message = `Deactivated, but activating again failed: ${result.message ?? 'unknown error'}`;
       } else if (snap.active.some((a) => a.key === item.key && isActiveNow(a)))
         result = { key: item.key, name: item.name, status: 'skipped', message: 'Already active.' };
       else if (snap.active.some((a) => a.key === item.key && a.state === 'pending'))
         result = { key: item.key, name: item.name, status: 'pending', message: 'A request is already waiting for approval.' };
-      else result = await activateOne(item, input, account.oid);
+      else result = await activateOne(item, input, account.oid, since);
       if (result.status === 'activated' || result.status === 'pending') lastInputs[input.key] = input;
       job.results.push(result);
       await setJob(job);
@@ -582,7 +605,7 @@ async function runReactivation(key: string): Promise<ActivationResult[]> {
     if (settings.notifyOnActivation) {
       await notify(jobNotificationId(job.id), label, reactivateMessage(!!item && needsStepUp(item)), { silent: true });
     }
-    input = (await prepareReactivation(key)).input;
+    input = (await prepareReactivation(key, Date.parse(job.startedAt))).input;
   } catch (e) {
     job.running = false;
     job.results = [{ key, name: item?.name ?? key, status: 'failed', message: errorText(e) }];
@@ -595,7 +618,8 @@ async function runReactivation(key: string): Promise<ActivationResult[]> {
   return runActivation([input], label, { reactivate: true, job });
 }
 
-async function prepareReactivation(key: string): Promise<{ item: EligibleItem; input: ActivationInput }> {
+/** Prepares a reactivation that started at `since`. The step-up it does serves the activation after it. */
+async function prepareReactivation(key: string, since: number): Promise<{ item: EligibleItem; input: ActivationInput }> {
   const { item, account, snapshot } = await itemAndAccount(key);
   const sync = await loadSyncState();
   const lastInputs = ((await browser.storage.local.get('lastInputs')).lastInputs ?? {}) as Record<string, ActivationInput>;
@@ -604,7 +628,7 @@ async function prepareReactivation(key: string): Promise<{ item: EligibleItem; i
     throw new Error(`${item.name} needs a ticket number. Deactivate it and activate it from the dialog instead.`);
   }
   // Finish any step-up sign-in while the current activation still runs, so cancelling it costs nothing.
-  await getToken({ claims: await initialClaims(item), interactive: true });
+  await getToken(stepUp(await initialClaims(item), since));
   const current = snapshot.active.find((a) => a.key === key && a.state === 'active' && !a.permanent);
   if (current) await deactivateItem(item, account.oid);
   return { item, input };

@@ -605,6 +605,37 @@ describe('activateMany', () => {
     ]);
   });
 
+  it('asks Entra again for an authentication context on every run, once for all items of a run', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const morning = Date.parse('2026-11-22T09:00:00Z');
+    const helpdesk = group('helpdesk', {}, { authContext: 'c1' });
+    const authAdmin = role('auth-admin', {}, { authContext: 'c1' });
+    await setup({ items: [helpdesk, authAdmin] });
+
+    vi.setSystemTime(morning);
+    await activateMany([input(helpdesk), input(authAdmin)], 'Morning');
+    vi.setSystemTime(morning + 20 * 60_000);
+    await activateMany([input(helpdesk)], 'Again');
+
+    expect(graph.activateGraph.mock.calls.map(([r, opts]) => [r.item.key, opts.claims, opts.freshSince])).toEqual([
+      [helpdesk.key, authContextClaims('c1'), morning],
+      [authAdmin.key, authContextClaims('c1'), morning],
+      [helpdesk.key, authContextClaims('c1'), morning + 20 * 60_000],
+    ]);
+  });
+
+  it('gives each authentication context of a run the same start', async () => {
+    const c1 = role('first', {}, { authContext: 'c1' });
+    const c2 = group('second', {}, { authContext: 'c2' });
+    await setup({ items: [c1, c2] });
+    await activateMany([input(c2), input(c1)], 'Both');
+    const since = Date.parse((await storedJob()).startedAt);
+    expect(graph.activateGraph.mock.calls.map(([r, opts]) => [r.item.key, opts.claims, opts.freshSince])).toEqual([
+      [c1.key, authContextClaims('c1'), since],
+      [c2.key, authContextClaims('c2'), since],
+    ]);
+  });
+
   it('loads the items first when there is no snapshot yet', async () => {
     const item = role('r1');
     await setup({ items: [item], stored: false });
@@ -707,9 +738,67 @@ describe('activation outcomes', () => {
     expect(result.durationMinutes).toBe(120);
   });
 
-  it('asks for the authentication context up front', async () => {
+  it('asks for the authentication context up front, with a token from this run', async () => {
     await activateOne(role('r1', {}, { authContext: 'c1' }));
-    expect(graph.activateGraph.mock.calls[0][1]).toEqual({ claims: authContextClaims('c1'), interactive: true });
+    const since = Date.parse((await storedJob()).startedAt);
+    expect(graph.activateGraph.mock.calls[0][1]).toEqual({ claims: authContextClaims('c1'), interactive: true, freshSince: since });
+  });
+
+  it('lets an MFA sign-in and the normal token serve later runs, as PIM does', async () => {
+    await activateOne(role('r1', {}, { mfa: true }));
+    await activateOne(role('r2'));
+    expect(graph.activateGraph.mock.calls.map(([, opts]) => opts)).toEqual([
+      { claims: mfaClaims(), interactive: true },
+      { claims: undefined, interactive: true },
+    ]);
+    expect(graph.activateGraph.mock.calls.map(([, opts]) => opts.freshSince)).toEqual([undefined, undefined]);
+  });
+
+  it('asks for a token from this run once it learns the authentication context', async () => {
+    graph.activateGraph.mockRejectedValueOnce(rejection('RoleAssignmentRequestAcrsValidationFailed', 'The role requires authentication context c3.'));
+    await activateOne(role('r1'));
+    const since = Date.parse((await storedJob()).startedAt);
+    expect(graph.activateGraph.mock.calls.map(([, opts]) => opts)).toEqual([
+      { claims: undefined, interactive: true },
+      { claims: authContextClaims('c3'), interactive: true, freshSince: since },
+    ]);
+  });
+
+  it('asks Entra for a newer sign-in once when PIM refuses the token for the authentication context', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.parse('2026-11-22T09:00:00Z');
+    vi.setSystemTime(start);
+    graph.activateGraph.mockImplementationOnce(async () => {
+      vi.setSystemTime(start + 90_000);
+      throw rejection('RoleAssignmentRequestAcrsValidationFailed', 'Authentication context c1 is required.');
+    });
+
+    expect((await activateOne(role('r1', {}, { authContext: 'c1' }))).status).toBe('activated');
+
+    expect(graph.activateGraph.mock.calls.map(([, opts]) => opts)).toEqual([
+      { claims: authContextClaims('c1'), interactive: true, freshSince: start },
+      { claims: authContextClaims('c1'), interactive: true, freshSince: start + 90_000 },
+    ]);
+  });
+
+  it('keeps using the newer sign-in for the retries that follow it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.parse('2026-11-22T09:00:00Z');
+    vi.setSystemTime(start);
+    graph.activateGraph
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(start + 60_000);
+        throw rejection('RoleAssignmentRequestAcrsValidationFailed', 'Authentication context c1 is required.');
+      })
+      .mockImplementationOnce(async () => {
+        vi.setSystemTime(start + 120_000);
+        throw policyFailed('ExpirationRule');
+      });
+
+    const result = await activateOne(role('r1', {}, { authContext: 'c1', source: 'default' }), { durationMinutes: 480 });
+
+    expect(result).toMatchObject({ status: 'activated', durationMinutes: 240 });
+    expect(graph.activateGraph.mock.calls.map(([, opts]) => opts.freshSince)).toEqual([start, start + 60_000, start + 60_000]);
   });
 
   it('asks for MFA up front only when the current token lacks it', async () => {
@@ -741,17 +830,38 @@ describe('activation outcomes', () => {
     expect(graph.activateGraph.mock.calls[1][1].claims).toBe(authContextClaims('c4'));
   });
 
-  it('stops when PIM refuses the same authentication context again, or names none', async () => {
+  it('stops when PIM refuses the authentication context after the newer sign-in too', async () => {
     graph.activateGraph.mockRejectedValue(rejection('RoleAssignmentRequestAcrsValidationFailed', 'Authentication context c1 is required.'));
     expect(await activateOne(role('r1', {}, { authContext: 'c1' }))).toMatchObject({
       status: 'failed',
       message: 'Authentication context c1 is required.',
     });
-    expect(graph.activateGraph).toHaveBeenCalledTimes(1);
+    expect(graph.activateGraph.mock.calls.map(([, opts]) => opts.claims)).toEqual([authContextClaims('c1'), authContextClaims('c1')]);
+  });
 
+  it('stops when PIM wants an authentication context but names none and the policy has none', async () => {
     graph.activateGraph.mockRejectedValue(rejection('RoleAssignmentRequestAcrsValidationFailed', 'Conditional Access blocked this.'));
     expect(await activateOne(role('r2'))).toMatchObject({ status: 'failed', message: 'Conditional Access blocked this.' });
-    expect(graph.activateGraph).toHaveBeenCalledTimes(2);
+    expect(graph.activateGraph).toHaveBeenCalledTimes(1);
+  });
+
+  it('learns a different authentication context than the one it asked for', async () => {
+    graph.activateGraph.mockRejectedValueOnce(rejection('RoleAssignmentRequestAcrsValidationFailed', 'Authentication context c4 is required.'));
+    const item = role('r1', {}, { authContext: 'c2' });
+    expect((await activateOne(item)).status).toBe('activated');
+    expect(graph.activateGraph.mock.calls.map(([, opts]) => opts.claims)).toEqual([authContextClaims('c2'), authContextClaims('c4')]);
+    expect(await learned(item.key)).toMatchObject({ authContext: 'c4' });
+  });
+
+  it('reads a percent encoded claims request from the PIM error', async () => {
+    const encoded = encodeURIComponent(authContextClaims('c9'));
+    graph.activateGraph.mockRejectedValueOnce(
+      rejection('RoleAssignmentRequestAcrsValidationFailed', `Sign in again at https://login.microsoftonline.com/common/oauth2/v2.0/authorize?claims=${encoded}`),
+    );
+    const item = role('r1', {}, { source: 'default' });
+    expect((await activateOne(item)).status).toBe('activated');
+    expect(graph.activateGraph.mock.calls[1][1].claims).toBe(authContextClaims('c9'));
+    expect(await learned(item.key)).toMatchObject({ authContext: 'c9', source: 'learned' });
   });
 
   it('signs in with MFA once when PIM asks for it and remembers that', async () => {
@@ -1075,6 +1185,36 @@ describe('reactivate', () => {
     expect(auth.getToken).toHaveBeenCalledWith({ claims: mfaClaims(), interactive: true });
     expect(graph.deactivateGraph).not.toHaveBeenCalled();
     expect(list().map((n) => n.message)).toEqual([reactivateMessage(true), 'Failed: Sign-in was cancelled.']);
+  });
+
+  it('signs in for the authentication context before deactivating and activates with that sign-in', async () => {
+    const item = group('helpdesk', {}, { authContext: 'c1' });
+    await setup({ items: [item], active: [active(item.key)] });
+
+    expect((await reactivate(item.key))[0].status).toBe('activated');
+
+    const since = Date.parse((await storedJob()).startedAt);
+    const stepUp = { claims: authContextClaims('c1'), interactive: true, freshSince: since };
+    expect(auth.getToken).toHaveBeenCalledWith(stepUp);
+    expect(graph.activateGraph.mock.calls.map(([, opts]) => opts)).toEqual([stepUp]);
+    const signIn = auth.getToken.mock.calls.findIndex(([opts]) => opts?.claims);
+    expect(auth.getToken.mock.invocationCallOrder[signIn]).toBeLessThan(graph.deactivateGraph.mock.invocationCallOrder[0]);
+  });
+
+  it('asks Entra again for the authentication context on the next reactivation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const first = Date.parse('2026-11-22T09:00:00Z');
+    vi.setSystemTime(first);
+    const item = group('helpdesk', {}, { authContext: 'c1' });
+    await setup({ items: [item], active: [active(item.key)] });
+
+    await reactivate(item.key);
+    vi.setSystemTime(first + 30 * 60_000);
+    await reactivate(item.key);
+
+    const stepUps = auth.getToken.mock.calls.filter(([opts]) => opts?.claims).map(([opts]) => opts.freshSince);
+    expect(stepUps).toEqual([first, first + 30 * 60_000]);
+    expect(graph.activateGraph.mock.calls.map(([, opts]) => opts.freshSince)).toEqual([first, first + 30 * 60_000]);
   });
 
   it('activates without deactivating when the item is no longer active', async () => {

@@ -9,6 +9,7 @@ import {
   parseIsoDuration,
   requirementsFromRules,
   toIsoDuration,
+  type PolicyRule,
 } from '../src/lib/api/policy';
 import { DEFAULT_REQUIREMENTS } from '../src/lib/model';
 
@@ -99,6 +100,105 @@ describe('activation errors', () => {
     expect(req.authContext).toBe('c1');
     expect(req.source).toBe('learned');
     expect(learnFromProblem(req, { kind: 'ticket' }).ticket).toBe(true);
+  });
+});
+
+describe('findClaimValue', () => {
+  const claims = '{"access_token":{"acrs":{"essential":true,"value":"c7"}}}';
+  const authorizeUrl = `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=x&claims=${encodeURIComponent(claims)}`;
+
+  it('reads a claims request in plain JSON', () => {
+    expect(findClaimValue(`Claims: ${claims}`)).toBe('c7');
+  });
+
+  it('reads a claims request escaped inside another JSON string', () => {
+    expect(findClaimValue(JSON.stringify({ claims }))).toBe('c7');
+  });
+
+  it('reads a percent encoded claims request, also inside a URL it would otherwise skip', () => {
+    expect(findClaimValue(`Sign in again: ${authorizeUrl}`)).toBe('c7');
+    expect(findClaimValue(encodeURIComponent(claims))).toBe('c7');
+  });
+
+  it('reads spaced out and upper case values', () => {
+    expect(findClaimValue('{"access_token":{"acrs":{"essential":true, "value" : "C21"}}}')).toBe('c21');
+  });
+
+  it('copes with percent signs that are not an encoding', () => {
+    expect(findClaimValue('100% of requests need c4, see %zz and %')).toBe('c4');
+    expect(findClaimValue('%E0%A4%A broken sequence, needs C5')).toBe('c5');
+  });
+
+  it('prefers the claims request over other values in the text', () => {
+    expect(findClaimValue(`Policy c2 failed. ${claims}`)).toBe('c7');
+  });
+
+  it('only knows c1 to c99', () => {
+    expect(findClaimValue('{"value":"c100"}')).toBeNull();
+    expect(findClaimValue('needs c100 or abc1')).toBeNull();
+    expect(findClaimValue('needs c99')).toBe('c99');
+  });
+
+  it('classifies an authentication context failure with the claims in a URL', () => {
+    expect(classifyActivationError('RoleAssignmentRequestAcrsValidationFailed', `Sign in again at ${authorizeUrl}`)).toEqual({
+      kind: 'authContext',
+      claimValue: 'c7',
+    });
+  });
+
+  it('classifies a failure that only names the authentication context rule', () => {
+    expect(classifyActivationError('RoleAssignmentRequestPolicyValidationFailed', 'The following policy rules failed: ["AuthenticationContextRule"]')).toEqual({
+      kind: 'authContext',
+      claimValue: null,
+    });
+    expect(classifyActivationError('', 'Token is missing the acrs claim c3')).toEqual({ kind: 'authContext', claimValue: 'c3' });
+  });
+
+  it('prefers the claims challenge over the message', () => {
+    const challenge = btoa(claims);
+    expect(classifyActivationError('', 'Needs c2', `Bearer error="insufficient_claims", claims="${challenge}"`)).toEqual({
+      kind: 'authContext',
+      claimValue: 'c7',
+    });
+  });
+});
+
+describe('PIM for Groups policies', () => {
+  it('reads the member policy of a helpdesk group that needs an authentication context', () => {
+    const rules: PolicyRule[] = [
+      { id: 'Enablement_EndUser_Assignment', enabledRules: ['Justification'] },
+      { id: 'Expiration_EndUser_Assignment', isExpirationRequired: true, maximumDuration: 'PT8H' },
+      { id: 'AuthenticationContext_EndUser_Assignment', isEnabled: true, claimValue: 'c1' },
+      { id: 'Approval_EndUser_Assignment', setting: { isApprovalRequired: false } },
+      { id: 'Enablement_Admin_Assignment', enabledRules: ['Justification', 'MultiFactorAuthentication'] },
+      { id: 'Expiration_Admin_Eligibility', isExpirationRequired: false, maximumDuration: 'P365D' },
+    ];
+    expect(requirementsFromRules(rules)).toEqual({
+      justification: true,
+      ticket: false,
+      mfa: false,
+      authContext: 'c1',
+      approval: false,
+      maxDurationMinutes: 480,
+      source: 'policy',
+    });
+  });
+
+  it('lets the last authentication context rule win', () => {
+    const rules: PolicyRule[] = [
+      { id: 'AuthenticationContext_EndUser_Assignment', isEnabled: true, claimValue: 'c1' },
+      { id: 'AuthenticationContext_EndUser_Assignment', isEnabled: false, claimValue: 'c1' },
+    ];
+    expect(requirementsFromRules(rules).authContext).toBeNull();
+  });
+
+  it('ignores rules for admins and for eligibility', () => {
+    const req = requirementsFromRules([
+      { id: 'AuthenticationContext_Admin_Assignment', isEnabled: true, claimValue: 'c3' },
+      { id: 'Expiration_EndUser_Eligibility', maximumDuration: 'PT1H' },
+      { id: 'Approval_Admin_Assignment', setting: { isApprovalRequired: true } },
+    ]);
+    expect(req).toMatchObject({ authContext: null, maxDurationMinutes: 480, approval: false });
   });
 });
 

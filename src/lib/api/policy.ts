@@ -69,9 +69,17 @@ export type ActivationProblem =
   | { kind: 'notFound' }
   | { kind: 'other' };
 
-/** Finds an authentication context claim value (c1 to c99) in an error message or claims challenge. */
+/** Undoes percent encoding, as in a claims parameter inside a URL. Only the ASCII characters of JSON matter here. */
+function unescapeUrl(text: string): string {
+  return text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+/**
+ * Finds an authentication context claim value (c1 to c99) in an error message or claims challenge.
+ * The claims request can be plain, escaped inside another JSON string, or percent encoded in a URL.
+ */
 export function findClaimValue(text: string): string | null {
-  const json = /"value"\s*:\s*"(c\d{1,2})"/i.exec(text);
+  const json = /\\?"value\\?"\s*:\s*\\?"(c\d{1,2})\\?"/i.exec(unescapeUrl(text));
   if (json) return json[1].toLowerCase();
   const plain = /\b(c\d{1,2})\b/i.exec(text.replace(/https?:\/\/\S+/g, ''));
   return plain ? plain[1].toLowerCase() : null;

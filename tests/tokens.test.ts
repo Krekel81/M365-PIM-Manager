@@ -59,8 +59,19 @@ function form(index: number): Record<string, string> {
   return Object.fromEntries(new URLSearchParams(String(fetchMock.mock.calls[index][1]?.body)));
 }
 
-async function cache(): Promise<Record<string, { token: string; expiresAt: number }>> {
-  return ((await fakeBrowser.storage.session.get('tokens')).tokens ?? {}) as Record<string, { token: string; expiresAt: number }>;
+interface Cached {
+  token: string;
+  expiresAt: number;
+  issuedAt?: number;
+}
+
+async function cache(): Promise<Record<string, Cached>> {
+  return ((await fakeBrowser.storage.session.get('tokens')).tokens ?? {}) as Record<string, Cached>;
+}
+
+async function cacheToken(claims: string | undefined, token: Partial<Cached>): Promise<void> {
+  const entry = { token: 'cached', expiresAt: Date.now() + 3_600_000, ...token };
+  await fakeBrowser.storage.session.set({ tokens: { ...(await cache()), [`graph|${claims ?? ''}`]: entry } });
 }
 
 beforeEach(() => {
@@ -277,6 +288,139 @@ describe('getToken', () => {
     fetchMock.mockResolvedValueOnce(tokenResponse({ id: null, access: fakeJwt({ aud: 'graph' }) }));
     await getToken({ forceRefresh: true });
     expect(await getAccount()).toMatchObject({ oid: 'oid-8' });
+  });
+});
+
+describe('tokens from a given time on', () => {
+  const claims = authContextClaims('c1');
+
+  it('remembers when it got each token', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    fetchMock.mockImplementation(async () => tokenResponse({ expiresIn: 4000 }));
+    const before = Date.now();
+    await getToken();
+    await getToken({ claims });
+    const after = Date.now();
+    for (const stored of Object.values(await cache())) {
+      expect(stored.issuedAt).toBeGreaterThanOrEqual(before);
+      expect(stored.issuedAt).toBeLessThanOrEqual(after);
+      expect(stored.expiresAt).toBe(stored.issuedAt! + 4_000_000);
+    }
+    expect(Object.keys(await cache())).toHaveLength(2);
+  });
+
+  it('uses a cached token the extension got at or after the given time', async () => {
+    await cacheToken(claims, { token: 'this-run', issuedAt: 5_000 });
+    expect(await getToken({ claims, freshSince: 5_000 })).toBe('this-run');
+    expect(await getToken({ claims, freshSince: 4_000 })).toBe('this-run');
+    expect(await getToken({ claims })).toBe('this-run');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('asks Entra again instead of using a token from before the given time, and keeps the new one', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    await cacheToken(claims, { token: 'last-run', issuedAt: 5_000 });
+    fetchMock.mockResolvedValueOnce(tokenResponse({ access: 'this-run' }));
+    const since = Date.now();
+
+    expect(await getToken({ claims, freshSince: since })).toBe('this-run');
+    expect(form(0)).toMatchObject({ grant_type: 'refresh_token', refresh_token: 'rt-1', claims });
+    expect((await cache())[`graph|${claims}`]).toMatchObject({ token: 'this-run' });
+
+    // The rest of the run gets the same token without asking again.
+    expect(await getToken({ claims, freshSince: since })).toBe('this-run');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats a cached token without a time, from an older version, as old', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    await cacheToken(claims, { token: 'unknown-age' });
+    fetchMock.mockResolvedValueOnce(tokenResponse({ access: 'fresh' }));
+    expect(await getToken({ claims })).toBe('unknown-age');
+    expect(await getToken({ claims, freshSince: 1 })).toBe('fresh');
+  });
+
+  it('leaves tokens for other claims alone', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    await cacheToken(undefined, { token: 'plain', issuedAt: 5_000 });
+    await cacheToken(mfaClaims(), { token: 'mfa', issuedAt: 5_000 });
+    await cacheToken(claims, { token: 'c1-old', issuedAt: 5_000 });
+    fetchMock.mockResolvedValueOnce(tokenResponse({ access: 'c1-new' }));
+
+    expect(await getToken({ claims, freshSince: Date.now() })).toBe('c1-new');
+    expect(await getToken()).toBe('plain');
+    expect(await getToken({ claims: mfaClaims() })).toBe('mfa');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await cache()).toMatchObject({ 'graph|': { token: 'plain' }, [`graph|${mfaClaims()}`]: { token: 'mfa' } });
+  });
+
+  it('still refreshes a token that expires soon, however new it is', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    await cacheToken(claims, { token: 'expiring', issuedAt: Date.now(), expiresAt: Date.now() + 60_000 });
+    fetchMock.mockResolvedValueOnce(tokenResponse({ access: 'renewed' }));
+    expect(await getToken({ claims, freshSince: 1 })).toBe('renewed');
+  });
+
+  it('opens the sign-in window with the claims when Conditional Access wants a new sign-in', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    await cacheToken(claims, { token: 'last-run', issuedAt: 5_000 });
+    fetchMock
+      .mockResolvedValueOnce(
+        json(
+          {
+            error: 'invalid_grant',
+            error_description: 'AADSTS70043: The refresh token has expired or is invalid due to sign-in frequency checks by conditional access.\r\nTrace',
+          },
+          400,
+        ),
+      )
+      .mockResolvedValueOnce(tokenResponse({ access: 'after-mfa' }));
+
+    expect(await getToken({ claims, interactive: true, freshSince: Date.now() })).toBe('after-mfa');
+
+    expect(mocks.authorize).toHaveBeenCalledTimes(1);
+    expect(mocks.authorize).toHaveBeenCalledWith(expect.objectContaining({ claims, loginHint: undefined, prompt: undefined }));
+    expect(form(1)).toMatchObject({ grant_type: 'authorization_code', code: 'code-1' });
+    expect((await cache())[`graph|${claims}`]).toMatchObject({ token: 'after-mfa' });
+  });
+
+  it('does not open a window for a silent caller that needs a new sign-in', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    await cacheToken(claims, { token: 'last-run', issuedAt: 5_000 });
+    fetchMock.mockResolvedValueOnce(json({ error: 'interaction_required', error_description: 'AADSTS50076: MFA required.\r\nTrace' }, 400));
+    await expect(getToken({ claims, interactive: false, freshSince: Date.now() })).rejects.toBeInstanceOf(InteractionRequiredError);
+    expect(mocks.authorize).not.toHaveBeenCalled();
+    expect((await cache())[`graph|${claims}`]).toMatchObject({ token: 'last-run' });
+  });
+
+  it('does not let a caller that wants a newer token share a request that may return an older one', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    let n = 0;
+    fetchMock.mockImplementation(async () => tokenResponse({ access: `token-${++n}` }));
+    const [any, newer] = await Promise.all([getToken({ claims }), getToken({ claims, freshSince: Date.now() + 60_000 })]);
+    expect(newer).not.toBe(any);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets callers share a request that keeps to their time or a later one', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    fetchMock.mockImplementation(async () => tokenResponse({ access: 'shared' }));
+    const since = Date.now();
+    const results = await Promise.all([
+      getToken({ claims, freshSince: since }),
+      getToken({ claims, freshSince: since - 1000 }),
+      getToken({ claims }),
+      getToken({ claims, freshSince: since, interactive: false }),
+    ]);
+    expect(results).toEqual(['shared', 'shared', 'shared', 'shared']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores the time for a forced refresh, which always asks Entra', async () => {
+    mocks.vault.set('rt:graph', 'rt-1');
+    await cacheToken(claims, { token: 'new-enough', issuedAt: Date.now() });
+    fetchMock.mockResolvedValueOnce(tokenResponse({ access: 'forced' }));
+    expect(await getToken({ claims, freshSince: 1, forceRefresh: true })).toBe('forced');
   });
 });
 

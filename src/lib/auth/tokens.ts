@@ -72,6 +72,8 @@ interface TokenResponse {
 interface CachedToken {
   token: string;
   expiresAt: number;
+  /** When the extension got the token. Tokens cached by older versions lack it. */
+  issuedAt?: number;
 }
 
 const ACCOUNT_KEY = 'account';
@@ -79,7 +81,8 @@ const SESSION_CACHE_KEY = 'tokens';
 const REFRESH_TOKEN = 'rt:graph';
 const EXPIRY_MARGIN_MS = 3 * 60 * 1000;
 
-const inflight = new Map<string, { run: Promise<string>; interactive: boolean }>();
+/** Token requests that are running, per cache key. `fresh` is the freshSince the request keeps to. */
+const inflight = new Map<string, { run: Promise<string>; interactive: boolean; fresh: number }>();
 let cacheWrites: Promise<void> = Promise.resolve();
 let originMode: OriginRuleMode | null = null;
 let originRule: Promise<void> | null = null;
@@ -176,7 +179,8 @@ async function storeResponse(key: string, r: TokenResponse): Promise<string> {
       await browser.storage.local.set({ [ACCOUNT_KEY]: account });
     }
   }
-  await writeCache(key, { token: r.access_token, expiresAt: Date.now() + r.expires_in * 1000 });
+  const now = Date.now();
+  await writeCache(key, { token: r.access_token, expiresAt: now + r.expires_in * 1000, issuedAt: now });
   return r.access_token;
 }
 
@@ -222,21 +226,29 @@ export interface TokenOptions {
   interactive?: boolean;
   /** Ignore cached access tokens. */
   forceRefresh?: boolean;
+  /**
+   * Ignore cached access tokens the extension got before this time (milliseconds since 1970). An
+   * activation run passes its start for an authentication context, so Entra gets asked again on
+   * every run and a Conditional Access policy that wants a sign-in every time can ask for one.
+   */
+  freshSince?: number;
 }
 
 /** Returns a Microsoft Graph access token, refreshing or signing in as needed. */
 export function getToken(opts: TokenOptions = {}): Promise<string> {
   const key = cacheKey(opts.claims);
   const interactive = opts.interactive !== false;
+  const fresh = opts.freshSince ?? 0;
   const existing = inflight.get(key);
-  if (existing && !opts.forceRefresh) {
+  // A running request may return a cached token, so it only serves callers that accept that token.
+  if (existing && !opts.forceRefresh && existing.fresh >= fresh) {
     // A silent attempt cannot do what this call may do, so sign in after it when it fails for that reason.
     if (interactive && !existing.interactive) {
       return existing.run.catch((e) => (e instanceof InteractionRequiredError ? getToken(opts) : Promise.reject(e)));
     }
     return existing.run;
   }
-  const entry = { run: acquire(key, opts), interactive };
+  const entry = { run: acquire(key, opts), interactive, fresh };
   inflight.set(key, entry);
   entry.run
     .finally(() => {
@@ -249,7 +261,8 @@ export function getToken(opts: TokenOptions = {}): Promise<string> {
 async function acquire(key: string, opts: TokenOptions): Promise<string> {
   if (!opts.forceRefresh) {
     const cached = (await readCache())[key];
-    if (cached && cached.expiresAt - EXPIRY_MARGIN_MS > Date.now()) return cached.token;
+    const fresh = (cached?.issuedAt ?? 0) >= (opts.freshSince ?? 0);
+    if (cached && fresh && cached.expiresAt - EXPIRY_MARGIN_MS > Date.now()) return cached.token;
   }
   const s = await loadSettings();
   try {
