@@ -104,6 +104,9 @@
           <Requirements req={item.requirements} />
           <span class="muted">max {formatMinutes(item.requirements.maxDurationMinutes)}</span>
         </div>
+        {#if active?.state === 'active' && !active.permanent && !reorder}
+          <Cooldown start={active.startDateTime} />
+        {/if}
       </div>
       <div class="state">
         {#if doing}
@@ -111,12 +114,11 @@
         {:else if active?.state === 'active'}
           <span class="badge ok" title={active.endDateTime ?? 'Permanent'}>{timeLeft(active.endDateTime, app.now)}</span>
           {#if !active.permanent && !reorder}
-            <Cooldown start={active.startDateTime} />
             <button
               class="small"
               disabled={app.tooSoon(active.startDateTime)}
               title={app.tooSoon(active.startDateTime)
-                ? 'PIM allows reactivating 5 minutes after activation'
+                ? 'Reactivating deactivates first, which PIM cannot do in the first 5 minutes after activation'
                 : `Start over with your default of ${formatMinutes(defaultDuration(item, app.sync))}`}
               onclick={() => app.reactivate(item)}>Reactivate</button
             >

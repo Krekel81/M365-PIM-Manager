@@ -23,6 +23,9 @@
         <div class="body">
           <div class="name"><span class="title">{item.name}</span></div>
           <div class="detail"><span>{item.detail}</span></div>
+          {#if entry.state === 'active' && !entry.permanent}
+            <Cooldown start={entry.startDateTime} />
+          {/if}
         </div>
         <div class="state">
           {#if doing}
@@ -34,19 +37,18 @@
             <span class="badge" title="Assigned outside of a PIM activation">Assigned</span>
           {:else}
             <span class="badge ok" title={entry.endDateTime ?? ''}>{timeLeft(entry.endDateTime, app.now)}</span>
-            <Cooldown start={entry.startDateTime} />
             <button
               class="small"
               disabled={app.tooSoon(entry.startDateTime)}
               title={app.tooSoon(entry.startDateTime)
-                ? 'PIM allows reactivating 5 minutes after activation'
+                ? 'Reactivating deactivates first, which PIM cannot do in the first 5 minutes after activation'
                 : `Start over with your default of ${formatMinutes(defaultDuration(item, app.sync))}`}
               onclick={() => app.reactivate(item)}>Reactivate</button
             >
             <button
               class="small danger"
               disabled={app.tooSoon(entry.startDateTime)}
-              title={app.tooSoon(entry.startDateTime) ? 'PIM allows deactivation 5 minutes after activation' : 'Deactivate now'}
+              title={app.tooSoon(entry.startDateTime) ? 'PIM cannot deactivate in the first 5 minutes after activation' : 'Deactivate now'}
               onclick={() => app.call({ type: 'deactivate', key: item.key }, { success: `${item.name} deactivated.` })}>Deactivate</button
             >
           {/if}

@@ -111,21 +111,25 @@ describe('ItemList', () => {
       expect(button(l.row('Role a'), 'Reactivate')?.title).toBe('Start over with your default of 1h 30m');
     });
 
-    it('blocks Reactivate in the first five minutes and says when it is ready', () => {
+    it('blocks Reactivate in the first five minutes and says why under the name', () => {
       const fresh = active('entra:a:/', { startDateTime: new Date(app.now - 2 * 60_000).toISOString() });
       const l = list([role('a'), role('b')], { active: [fresh, active('entra:b:/')] });
       const early = button(l.row('Role a'), 'Reactivate')!;
       expect(early.disabled).toBe(true);
-      expect(early.title).toBe('PIM allows reactivating 5 minutes after activation');
-      const wait = l.row('Role a').querySelector('.badge.wait');
-      expect(wait?.textContent?.trim()).toBe('ready in 3m');
-      expect(wait?.querySelector('.spinner')).not.toBeNull();
+      expect(early.title).toBe('Reactivating deactivates first, which PIM cannot do in the first 5 minutes after activation');
+      expect(l.row('Role a').querySelector('.body .cooldown')?.textContent?.trim()).toBe(
+        'PIM cannot deactivate in the first 5 minutes. Possible in 3m.',
+      );
       expect(button(l.row('Role b'), 'Reactivate')?.disabled).toBe(false);
-      expect(l.row('Role b').querySelector('.badge.wait')).toBeNull();
+      expect(l.row('Role b').querySelector('.cooldown')).toBeNull();
+      l.reorder.value = true;
+      flushSync();
+      expect(l.row('Role a').querySelector('.cooldown')).toBeNull();
+      l.reorder.value = false;
       app.now += 3 * 60_000;
       flushSync();
       expect(button(l.row('Role a'), 'Reactivate')?.disabled).toBe(false);
-      expect(l.row('Role a').querySelector('.badge.wait')).toBeNull();
+      expect(l.row('Role a').querySelector('.cooldown')).toBeNull();
     });
 
     it('shows a spinner on the item being reactivated and leaves the others free', async () => {
@@ -145,10 +149,12 @@ describe('ItemList', () => {
       expect(button(l.row('Role a'), 'Reactivate')?.disabled).toBe(false);
     });
 
-    it('shows a permanent assignment without Reactivate', () => {
-      const l = list([role('a')], { active: [active('entra:a:/', { permanent: true, endDateTime: null })] });
+    it('shows a permanent assignment without Reactivate or the PIM wait, even a new one', () => {
+      const assigned = active('entra:a:/', { permanent: true, endDateTime: null, startDateTime: new Date(app.now - 60_000).toISOString() });
+      const l = list([role('a')], { active: [assigned] });
       expect(l.row('Role a').querySelector('.badge.ok')?.textContent).toBe('Permanent');
       expect(button(l.row('Role a'), 'Reactivate')).toBeNull();
+      expect(l.row('Role a').querySelector('.cooldown')).toBeNull();
     });
 
     it('shows a pending request and keeps the item selectable', () => {

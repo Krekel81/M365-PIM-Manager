@@ -46,10 +46,11 @@ describe('ActiveView', () => {
     expect(v.names()).toEqual(['Role a']);
   });
 
-  it('shows an assignment without actions', () => {
-    const v = view([role('a')], [active('entra:a:/', { permanent: true, endDateTime: null })]);
+  it('shows an assignment without actions or the PIM wait, even a new one', () => {
+    const v = view([role('a')], [active('entra:a:/', { permanent: true, endDateTime: null, startDateTime: minutesAgo(1) })]);
     expect(v.row('Role a').querySelector('.badge')?.textContent).toBe('Assigned');
     expect(v.row('Role a').querySelectorAll('button')).toHaveLength(0);
+    expect(v.row('Role a').querySelector('.cooldown')).toBeNull();
   });
 
   describe('pending requests', () => {
@@ -135,23 +136,24 @@ describe('ActiveView', () => {
       ]);
     });
 
-    it('blocks both actions in the first five minutes', () => {
+    it('blocks both actions in the first five minutes and says why under the name', () => {
       const v = view([role('a')], [active('entra:a:/', { startDateTime: minutesAgo(3) })]);
       const r = v.row('Role a');
+      const note = () => r.querySelector('.body .cooldown')?.textContent?.trim();
       expect(button(r, 'Reactivate')?.disabled).toBe(true);
-      expect(button(r, 'Reactivate')?.title).toBe('PIM allows reactivating 5 minutes after activation');
+      expect(button(r, 'Reactivate')?.title).toBe('Reactivating deactivates first, which PIM cannot do in the first 5 minutes after activation');
       expect(button(r, 'Deactivate')?.disabled).toBe(true);
-      expect(button(r, 'Deactivate')?.title).toBe('PIM allows deactivation 5 minutes after activation');
-      expect(r.querySelector('.badge.wait')?.textContent?.trim()).toBe('ready in 2m');
+      expect(button(r, 'Deactivate')?.title).toBe('PIM cannot deactivate in the first 5 minutes after activation');
+      expect(note()).toBe('PIM cannot deactivate in the first 5 minutes. Possible in 2m.');
       app.now += 2 * 60_000 - 1;
       flushSync();
       expect(button(r, 'Deactivate')?.disabled).toBe(true);
-      expect(r.querySelector('.badge.wait')?.textContent?.trim()).toBe('ready in 1m');
+      expect(note()).toBe('PIM cannot deactivate in the first 5 minutes. Possible in 1m.');
       app.now += 1;
       flushSync();
       expect(button(r, 'Deactivate')?.disabled).toBe(false);
       expect(button(r, 'Reactivate')?.disabled).toBe(false);
-      expect(r.querySelector('.badge.wait')).toBeNull();
+      expect(note()).toBeUndefined();
     });
 
     it('shows a spinner in place of the actions while deactivating, and leaves other items alone', async () => {
