@@ -19,6 +19,16 @@ A Chrome and Edge extension that brings all your Privileged Identity Management 
 
 ## Install
 
+### Install from a release
+
+1. Download `m365-pim-manager-<version>.zip` from the [latest release](https://github.com/Krekel81/M365-PIM-Manager/releases/latest) and unzip it to a folder you keep.
+2. Open `chrome://extensions` (or `edge://extensions`) and turn on **Developer mode**.
+3. Click **Load unpacked** and choose that folder.
+
+A release always has the extension ID `nhmmmjgfpiohelgiopgbocaeaknhlpen`. To update, replace the contents of the folder with the new release and click **Reload** on the extension. Your settings, favourites and presets stay. To install it on managed devices without Developer mode, see [Deploy with Intune](#deploy-with-intune).
+
+### Build from source
+
 Requires Node.js 20 or later.
 
 ```bash
@@ -27,11 +37,38 @@ npm run build        # Chrome: .output/chrome-mv3
 npm run build:edge   # Edge:   .output/edge-mv3
 ```
 
-Then load it unpacked:
+Then load the `.output/chrome-mv3` (or `.output/edge-mv3`) folder unpacked as above. A build from source gets an extension ID of its own, so it keeps its settings apart from a release.
 
-1. Open `chrome://extensions` (or `edge://extensions`).
-2. Turn on **Developer mode**.
-3. Click **Load unpacked** and choose the `.output/chrome-mv3` (or `.output/edge-mv3`) folder.
+## Deploy with Intune
+
+Every release also has a signed `m365-pim-manager-<version>.crx` and an `updates.xml`. Chrome and Edge install the extension from these by policy and check the update URL for new versions, so managed devices update on their own after each release.
+
+- Extension ID: `nhmmmjgfpiohelgiopgbocaeaknhlpen`
+- Update URL: `https://github.com/Krekel81/M365-PIM-Manager/releases/latest/download/updates.xml`
+
+In the Intune admin center, create a configuration profile for **Windows 10 and later** with the **Settings catalog**, and add one of these settings:
+
+- **Microsoft Edge > Extensions > Control which extensions are installed silently**, or for Chrome **Google > Google Chrome > Extensions > Configure the list of force-installed apps and extensions**. Add the ID and the update URL as one value:
+
+  ```text
+  nhmmmjgfpiohelgiopgbocaeaknhlpen;https://github.com/Krekel81/M365-PIM-Manager/releases/latest/download/updates.xml
+  ```
+
+- **Microsoft Edge > Extensions > Configure extension management settings**, or for Chrome **Google > Google Chrome > Extensions > Extension management settings**, for more control. Paste this as one line:
+
+  ```json
+  {"nhmmmjgfpiohelgiopgbocaeaknhlpen":{"installation_mode":"force_installed","update_url":"https://github.com/Krekel81/M365-PIM-Manager/releases/latest/download/updates.xml","override_update_url":true}}
+  ```
+
+  Users cannot remove or turn off a force installed extension. With `"normal_installed"` instead, the browser installs it and users can turn it off.
+
+Assign the profile to a pilot group first and check a device there: `edge://policy` (or `chrome://policy`) lists the policy, and `edge://extensions` shows the extension as installed by your organization. Group Policy takes the same values in the settings of the same names, and enrolled Macs take them in a macOS configuration profile.
+
+Good to know:
+
+- Chrome and Edge only install extensions from outside their stores on managed devices. On Windows that means joined to Active Directory or Microsoft Entra ID, and Microsoft's pages differ on the details, so try it on the pilot devices first. Where it does not work, publish the extension as a hidden listing on Edge Add-ons and force install that listing instead.
+- A release has another extension ID than a build from source, so settings, favourites and presets do not carry over. Remove a release you loaded unpacked from a device before the policy installs it there, as both have the same ID.
+- Browsers check for updates every few hours, so a new release reaches the devices without a change to the policy.
 
 ## First-time tenant setup
 
@@ -88,7 +125,26 @@ npx vitest run --project ui          # Svelte component tests (jsdom)
 npx vitest run tests/policy.test.ts  # One test file
 ```
 
-The tests run against WXT's fake browser APIs and a stubbed `fetch`, so they need no browser, account or tenant. `tests/` covers the background: activation with step-up and retries, authentication context with a Conditional Access policy that wants a sign-in every time, presets, reactivation, notifications, keyboard commands, alarms, tokens, the encrypted vault, Graph calls, policy parsing, and the permissions and security policy in the manifest. `tests/ui/` renders the Svelte components in jsdom and uses them the way a person would: clicking, typing, dragging and resizing.
+The tests run against WXT's fake browser APIs and a stubbed `fetch`, so they need no browser, account or tenant. `tests/` covers the background: activation with step-up and retries, authentication context with a Conditional Access policy that wants a sign-in every time, presets, reactivation, notifications, keyboard commands, alarms, tokens, the encrypted vault, Graph calls, policy parsing, the permissions and security policy in the manifest, and the CRX signing for releases. `tests/ui/` renders the Svelte components in jsdom and uses them the way a person would: clicking, typing, dragging and resizing.
+
+### Releases
+
+A version tag publishes a release. `npm version` updates `package.json`, commits and tags it:
+
+```bash
+npm version minor        # or patch, major, or a number such as 1.2.0
+git push --follow-tags
+```
+
+The Release workflow (`.github/workflows/release.yml`) type checks, tests and builds the tag, signs the build and publishes the zip, the `.crx` and `updates.xml` as a GitHub release. The build is the production build with the public key (`RELEASE_KEY` in `wxt.config.ts`) and the update URL added to its manifest. A second job signs it with the private key from the repository secret `CRX_PRIVATE_KEY`, without installing any packages.
+
+Keep a copy of the private key somewhere safe, such as a password manager. Chrome and Edge only take updates signed with the same key, and a new key means a new extension ID and new policies.
+
+To build and sign a release on your own machine (Node.js 22.18 or later), with the key in a PEM file:
+
+```bash
+npm run release -- --key path/to/key.pem   # writes .output/release
+```
 
 ## License
 

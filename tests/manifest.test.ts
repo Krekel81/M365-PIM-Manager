@@ -3,7 +3,8 @@ import type { ConfigEnv, UserManifest, UserManifestFn } from 'wxt';
 import { GRAPH } from '@/lib/api/http';
 import { TOKEN_URL_FILTER } from '@/lib/auth/origin-rule';
 import { NATIVE_CLIENT_REDIRECT } from '@/lib/settings';
-import config, { extensionPagesCsp } from '../wxt.config';
+import { extensionId } from '../scripts/crx';
+import config, { extensionPagesCsp, RELEASE_KEY, UPDATE_URL } from '../wxt.config';
 
 function manifest(command: ConfigEnv['command'] = 'build'): UserManifest {
   const build = config.manifest as UserManifestFn;
@@ -85,6 +86,24 @@ describe('manifest', () => {
   it('builds the same manifest for both browsers', () => {
     const edge = (config.manifest as UserManifestFn)({ command: 'build', mode: 'production', browser: 'edge', manifestVersion: 3 });
     expect(edge).toEqual(manifest());
+  });
+});
+
+describe('release build', () => {
+  it('has the fixed extension ID that Intune policies name', async () => {
+    expect(await extensionId(RELEASE_KEY)).toBe('nhmmmjgfpiohelgiopgbocaeaknhlpen');
+  });
+
+  it('updates itself from the latest GitHub release', () => {
+    expect(UPDATE_URL).toBe('https://github.com/Krekel81/M365-PIM-Manager/releases/latest/download/updates.xml');
+  });
+
+  it('leaves the key and update URL to release builds', () => {
+    // Without the key a build from source gets an ID of its own, so it can sit next to a release.
+    for (const other of [manifest(), manifest('serve')]) {
+      expect(other.key).toBeUndefined();
+      expect(other.update_url).toBeUndefined();
+    }
   });
 });
 
