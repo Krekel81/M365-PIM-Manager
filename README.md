@@ -69,6 +69,7 @@ Good to know:
 - Chrome and Edge only install extensions from outside their stores on managed devices. On Windows that means joined to Active Directory or Microsoft Entra ID, and Microsoft's pages differ on the details, so try it on the pilot devices first. Where it does not work, publish the extension as a hidden listing on Edge Add-ons and force install that listing instead.
 - A release has another extension ID than a build from source, so settings, favourites and presets do not carry over. Remove a release you loaded unpacked from a device before the policy installs it there, as both have the same ID.
 - Browsers check for updates every few hours, so a new release reaches the devices without a change to the policy.
+- Browsers download these files without signing in to GitHub, so the repository has to stay public. If it goes private, new devices cannot install the extension and the others stop getting updates.
 
 ## First-time tenant setup
 
